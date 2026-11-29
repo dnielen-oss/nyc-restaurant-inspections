@@ -10,6 +10,8 @@ given:
   CUISINE :: filter<string> is f''
   # label="Inspection program" control=select suggest { query=program_suggest dimension=program }
   PROGRAM :: filter<string> is f''
+  # label="Letter grade" control=multiselect suggest { query=grade_suggest dimension=grade_name }
+  GRADE :: filter<string> is f''
   # label="Inspection date"
   PERIOD :: filter<date> is f''
   # label="Inspection score (lower is better)" range_min=0 range_max=220
@@ -20,7 +22,7 @@ given:
 
 #" Boroughs, by number of inspections, within the chosen cuisines and program.
 query: borough_suggest is inspections -> {
-  where: cuisine ~ $CUISINE, program ~ $PROGRAM, inspection_date ~ $PERIOD
+  where: cuisine ~ $CUISINE, program ~ $PROGRAM, grade_name ~ $GRADE, inspection_date ~ $PERIOD
   group_by: borough
   aggregate: inspection_count
   order_by: inspection_count desc
@@ -28,7 +30,7 @@ query: borough_suggest is inspections -> {
 
 #" Cuisines, most inspected first, within the chosen borough and program.
 query: cuisine_suggest is inspections -> {
-  where: borough ~ $BOROUGH, program ~ $PROGRAM, inspection_date ~ $PERIOD
+  where: borough ~ $BOROUGH, program ~ $PROGRAM, grade_name ~ $GRADE, inspection_date ~ $PERIOD
   group_by: cuisine
   aggregate: inspection_count
   order_by: inspection_count desc
@@ -37,8 +39,26 @@ query: cuisine_suggest is inspections -> {
 
 #" Inspection programs, most common first, within the chosen borough and cuisines.
 query: program_suggest is inspections -> {
-  where: borough ~ $BOROUGH, cuisine ~ $CUISINE, inspection_date ~ $PERIOD
+  where: borough ~ $BOROUGH, cuisine ~ $CUISINE, grade_name ~ $GRADE, inspection_date ~ $PERIOD
   group_by: program
   aggregate: inspection_count
   order_by: inspection_count desc
+}
+
+#" Letter grades, A to C first, within the chosen borough, cuisines and program.
+query: grade_suggest is inspections -> {
+  where: borough ~ $BOROUGH, cuisine ~ $CUISINE, program ~ $PROGRAM, inspection_date ~ $PERIOD
+  group_by: grade_name
+  aggregate:
+    inspection_count
+    // a measure, so it orders the list without becoming an option column
+    grade_sort is min(
+      pick 1 when grade_name = 'A'
+      pick 2 when grade_name = 'B'
+      pick 3 when grade_name = 'C'
+      pick 4 when grade_name = 'Grade pending'
+      pick 5 when grade_name = 'Not yet graded'
+      else 6
+    )
+  order_by: grade_sort asc
 }

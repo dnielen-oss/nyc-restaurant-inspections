@@ -1,0 +1,58 @@
+##! experimental { access_modifiers givens }
+
+// Bare imports: the model's sources, plus the givens so the controls render.
+import "../restaurants.malloy"
+import "../givens.malloy"
+
+// Every query on this page reads this source, so the map follows every filter.
+source: map_inspections is inspections extend {
+  where:
+    borough ~ $BOROUGH,
+    cuisine ~ $CUISINE,
+    program ~ $PROGRAM,
+    grade_name ~ $GRADE,
+    inspection_date ~ $PERIOD,
+    inspection_score ~ $SCORE
+}
+
+// The heatmap (drawn by closures_map.jsx): restaurant locations grouped into squares
+// of about 1 km (0.01 degrees of latitude x 0.0125 of longitude, which are about the
+// same distance at NYC's latitude). One row per square that had any inspection, so
+// squares with no closures still draw the outline of the city. About 620 rows,
+// well under the static site's 5,000-row limit.
+#" Where restaurants get closed: a heatmap of Health Department closures across NYC.
+# artifact { title="Where Restaurants Get Closed" }
+query: closures_map is map_inspections -> {
+  where: latitude is not null and longitude is not null
+  group_by:
+    lat_cell is floor(latitude / 0.01) * 0.01
+    lon_cell is floor(longitude / 0.0125) * 0.0125
+  aggregate:
+    closures is closure_count
+    inspections is inspection_count
+    restaurants is restaurant_count
+    // where the square is, for the details box: every ZIP code and borough with an
+    // inspected restaurant in it (busy Midtown squares can have ten ZIP codes)
+    zip_codes is string_agg_distinct(zip_code, ', ')
+    boroughs is string_agg_distinct(borough, ', ')
+}
+
+// Headline numbers above the map, including closures with no recorded location
+// (they can't be placed on the map).
+query: closures_summary is map_inspections -> {
+  aggregate:
+    closures is closure_count
+    closure_rate
+    unmapped is closure_count { where: latitude is null or longitude is null }
+}
+
+// The ZIP codes with the most closures, listed beside the map.
+query: closures_by_zip is map_inspections -> {
+  where: is_closure and zip_code is not null
+  group_by:
+    zip_code
+    borough
+  aggregate: closures is closure_count
+  order_by: closures desc
+  limit: 10
+}

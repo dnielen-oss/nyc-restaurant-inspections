@@ -6,6 +6,6 @@
 // The export surface: only what is listed here is visible to queries, dashboards and AI tools.
 // restaurant_rows and inspections_table are deliberately NOT exported.
 import { inspections, violations } from 'restaurants.malloy'
-import { BOROUGH, CUISINE, PROGRAM, PERIOD, SCORE } from 'givens.malloy'
+import { BOROUGH, CUISINE, PROGRAM, GRADE, PERIOD, SCORE } from 'givens.malloy'
 
-export { inspections, violations, BOROUGH, CUISINE, PROGRAM, PERIOD, SCORE }
+export { inspections, violations, BOROUGH, CUISINE, PROGRAM, GRADE, PERIOD, SCORE }

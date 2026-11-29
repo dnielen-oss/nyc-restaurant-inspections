@@ -4,4 +4,5 @@
 // viewer's browser) always reads the newest file the refresh workflow committed.
 // To work offline, swap in the local path:
 //   duckdb.table('data/nyc_restaurant_inspections.parquet')
-source: inspections_table is duckdb.table('https://raw.githubusercontent.com/dnielen-oss/nyc-restaurant-inspections/main/data/nyc_restaurant_inspections.parquet')
+source: inspections_table is duckdb.table('data/nyc_restaurant_inspections.parquet')
+

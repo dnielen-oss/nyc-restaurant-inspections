@@ -3,6 +3,7 @@
 **Dashboard:** <https://dnielen-oss.github.io/nyc-restaurant-inspections/>
 - [Overview: scores, grades and closures](https://dnielen-oss.github.io/nyc-restaurant-inspections/overview.html)
 - [What inspectors find: violations and pests](https://dnielen-oss.github.io/nyc-restaurant-inspections/violations.html)
+- [Where restaurants get closed: closures heatmap](https://dnielen-oss.github.io/nyc-restaurant-inspections/closures_map.html)
 
 An interactive dashboard of New York City restaurant health inspections that keeps itself up to date.
 It runs entirely in your browser (Malloy + DuckDB-WASM), reading a Parquet file from this repository.
@@ -44,10 +45,12 @@ In [datasets/nyc_restaurants/](datasets/nyc_restaurants/):
   - **`violations`**: one row per violation. Use it for what was cited.
 - `givens.malloy`: the dashboard filters, and the queries that fill the dropdowns
 - `index.malloy`: exports only `inspections`, `violations` and the filters
-- `dashboards/overview.malloy`, `dashboards/violations.malloy`: the two dashboard pages
+- `dashboards/overview.malloy` + `overview.jsx`: the Overview page, drawn with Vega-Lite charts so letter grades (A green, B amber, C red) and boroughs keep fixed colors
+- `dashboards/violations.malloy` + `violations.jsx`: the What Inspectors Find page, drawn with Vega-Lite charts so severity (critical red, not critical green) and pest types keep fixed colors
+- `dashboards/closures_map.malloy` + `closures_map.jsx`: the closures heatmap page, drawn as clickable SVG squares with a details box
 
 **Filters:** Borough (dropdown), Cuisines (multi-select), Inspection program (dropdown),
-Inspection date (date range), Inspection score (range slider). Each dropdown only offers values that
+Letter grade (multi-select), Inspection date (date range), Inspection score (range slider). Each dropdown only offers values that
 exist under the other filters: pick a borough and the cuisine list narrows to that borough.
 
 ### Things to know when reading the numbers
@@ -68,7 +71,11 @@ malloyyo lint                                       # check the model and dashbo
 malloyyo dashboard dev -C datasets/nyc_restaurants  # preview at http://localhost:4173
 malloyyo sql -f scripts/build_data.sql              # rebuild the Parquet locally
 malloyyo dashboard bundle -C datasets/nyc_restaurants --out ../../docs --title "NYC Restaurant Inspections" --no-serve
+node scripts/add_tabs.mjs docs                      # swap the page dropdown for tabs (run after every bundle)
 ```
+
+The local preview (`dashboard dev`) still shows malloyyo's dropdown; the tabs are added to the
+built site in `docs/` by [scripts/add_tabs.mjs](scripts/add_tabs.mjs).
 
 Each committed refresh adds a ~4 MB file to git history. If that ever gets large, history can be
 flattened to one commit (see malloyyo's `site/auto-update` guide); only do that on a repo you alone own.
