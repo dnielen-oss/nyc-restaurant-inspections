@@ -1,0 +1,100 @@
+##! experimental { access_modifiers givens }
+
+// Bare imports: the model's sources, plus the givens so the controls render.
+import "../restaurants.malloy"
+import "../givens.malloy"
+
+#" What do inspectors find? The most common violations, how many are critical, and when they're cited.
+# artifact { title="What Inspectors Find" } dashboard { columns=6 }
+query: violations_page is violations -> {
+  where:
+    borough ~ $BOROUGH,
+    cuisine ~ $CUISINE,
+    program ~ $PROGRAM,
+    inspection_date ~ $PERIOD,
+    inspection_score ~ $SCORE
+
+  # colspan=2
+  aggregate:
+    # label="Violations cited"
+    violation_count
+    # label="Critical"
+    critical_share
+    # label="Pest violations"
+    pest_violation_count
+
+  # colspan=3
+  nest:
+    # break
+    # colspan=6
+    # label="Most common violations"
+    top_violations is {
+      where: violation is not null
+      group_by:
+        # label="Violation"
+        violation
+        # label="Severity"
+        severity
+      aggregate:
+        # label="Times cited"
+        violation_count
+        # label="Restaurants"
+        restaurant_count
+      order_by: violation_count desc
+      limit: 15
+    }
+
+    # label="Critical vs. not critical violations per month (last 24 complete months)"
+    # line_chart { x=inspection_month y=violation_count series=severity }
+    severity_by_month is {
+      where: is_complete_month and is_last_24_months and severity != 'No violation'
+      group_by:
+        # label="Month"
+        inspection_month
+        # label="Severity"
+        severity
+      aggregate: # label="Violations"
+        violation_count
+      order_by: inspection_month
+    }
+
+    # label="Pest evidence found, by pest"
+    # bar_chart { x=pest_type y=pest_violation_count }
+    pest_types is {
+      where: is_pest_evidence
+      group_by: # label="Pest"
+        pest_type
+      aggregate: # label="Violations"
+        pest_violation_count
+      order_by: pest_violation_count desc
+    }
+
+    # label="Violations by day of the week"
+    # bar_chart { x=inspection_weekday y=violation_count }
+    by_weekday is {
+      where: inspection_weekday is not null
+      group_by: # label="Day"
+        inspection_weekday
+      aggregate:
+        # label="Violations"
+        violation_count
+        // a measure, not a dimension, so it sorts the bars without becoming a series
+        weekday_sort is min(day_of_week(inspection_date))
+      order_by: weekday_sort asc
+    }
+
+    # label="Pest evidence by borough"
+    # bar_chart { x=borough y=pest_violation_count series=pest_type stack }
+    pests_by_borough is {
+      where: is_pest_evidence and borough != 'Unknown'
+      group_by:
+        # label="Borough"
+        borough
+        # label="Pest"
+        pest_type
+      aggregate:
+        # label="Violations"
+        pest_violation_count
+      order_by: borough
+    }
+}

@@ -1,0 +1,49 @@
+name: Refresh data
+
+on:
+  schedule:
+    - cron: "0 9 1,15 * *"   # 09:00 UTC on the 1st and 15th of every month
+  workflow_dispatch:           # adds a "Run workflow" button on the Actions tab
+
+permissions:
+  contents: write              # lets the job commit the new Parquet file
+
+concurrency:
+  group: refresh-data          # never run two refreshes at once
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # malloyyo has DuckDB built in (`malloyyo sql`), so there is no duckdb CLI to install.
+      - name: Install malloyyo
+        run: npm install -g @malloydata/malloyyo
+        env:
+          MALLOYYO_NO_UPDATE_CHECK: "1"
+
+      # Downloads the CSV, writes data/nyc_restaurant_inspections.parquet,
+      # and exits with an error if the file has 0 rows.
+      - name: Download and convert to Parquet
+        run: malloyyo sql -f scripts/build_data.sql
+        env:
+          MALLOYYO_NO_UPDATE_CHECK: "1"
+
+      - name: Commit the Parquet file if it changed
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/nyc_restaurant_inspections.parquet
+          if git diff --cached --quiet; then
+            echo "Data unchanged; nothing to commit."
+            exit 0
+          fi
+          git commit -m "Refresh data $(date -u +%F)"
+          git push

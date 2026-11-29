@@ -1,0 +1,11 @@
+##! experimental { access_modifiers givens }
+
+##" NYC restaurant health inspections (DOHMH, NYC Open Data): scores, grades, closures and violations, refreshed twice a month.
+## dataset { title="NYC Restaurant Inspections" }
+
+// The export surface: only what is listed here is visible to queries, dashboards and AI tools.
+// restaurant_rows and inspections_table are deliberately NOT exported.
+import { inspections, violations } from 'restaurants.malloy'
+import { BOROUGH, CUISINE, PROGRAM, PERIOD, SCORE } from 'givens.malloy'
+
+export { inspections, violations, BOROUGH, CUISINE, PROGRAM, PERIOD, SCORE }

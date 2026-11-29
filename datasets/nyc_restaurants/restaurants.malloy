@@ -1,0 +1,218 @@
+##! experimental { access_modifiers }
+
+// NYC restaurant inspection results (DOHMH, NYC Open Data 43nn-pn8j).
+// The Parquet has ONE ROW PER VIOLATION. An inspection with 5 violations is 5 rows,
+// and its score, grade and action are repeated on each. So:
+//   - violations   counts violations (row grain)
+//   - inspections  has one row per inspection: use it for scores, grades and rates
+import "storage.malloy"
+
+#" Raw rows (one per violation cited), with readable dimensions. Use violations or inspections instead.
+source: restaurant_rows is inspections_table include {
+  public: *
+  // raw source columns: replaced by borough, cuisine, result, program, inspection_stage,
+  // grade_name, severity and violation below, or identifiers nobody should group by
+  internal:
+    boro, cuisine_description, action, inspection_type, grade, grade_date, critical_flag,
+    violation_code, violation_description, dba, building, street, zipcode, phone,
+    community_board, council_district, census_tract, bin, bbl, nta, score
+} extend {
+  // The newest inspection date in the file: tells charts which month is still incomplete.
+  join_one: as_of is inspections_table -> {
+    aggregate: latest_inspection_date is max(inspection_date)
+  } on true
+
+  internal dimension:
+    #" Identifies one inspection: restaurant + date + inspection type. Several violation rows share it.
+    inspection_key is concat(camis, '|', inspection_date::string, '|', coalesce(inspection_type, ''))
+
+  public dimension:
+    #" Restaurant's public business name (DBA, "doing business as"). Names change; camis does not.
+    restaurant_name is dba
+    #" Street address: building number and street.
+    address is concat(coalesce(building, ''), ' ', coalesce(street, ''))
+    #" 5-digit ZIP code, kept as text. A few are outside NYC (mailing addresses).
+    zip_code is zipcode
+    #" Borough (Manhattan, Brooklyn, Queens, Bronx, Staten Island). Can disagree with the ZIP code.
+    borough is coalesce(boro, 'Unknown')
+    #" Cuisine reported by the restaurant owner, e.g. American, Chinese, Pizza. Optional, so sometimes 'Not listed'.
+    cuisine is coalesce(cuisine_description, 'Not listed')
+    #" Community district number (e.g. 101 = Manhattan CD 1); first digit is the borough.
+    community_district is community_board
+    #" City Council district (01-51), kept as text.
+    council_district_number is council_district
+
+    #" True once the restaurant has been inspected. New restaurants appear with no inspection (date 1/1/1900 in the source).
+    is_inspected is inspection_date is not null
+    #" Month of the inspection (first day of the month).
+    inspection_month is inspection_date.month
+    #" Calendar year of the inspection.
+    inspection_year is year(inspection_date)
+    #" Day of the week of the inspection, Sunday to Saturday.
+    inspection_weekday is
+      pick 'Sunday' when day_of_week(inspection_date) = 1
+      pick 'Monday' when day_of_week(inspection_date) = 2
+      pick 'Tuesday' when day_of_week(inspection_date) = 3
+      pick 'Wednesday' when day_of_week(inspection_date) = 4
+      pick 'Thursday' when day_of_week(inspection_date) = 5
+      pick 'Friday' when day_of_week(inspection_date) = 6
+      pick 'Saturday' when day_of_week(inspection_date) = 7
+      else null
+    #" True when the inspection month is over. The newest month in the data is still filling in.
+    is_complete_month is inspection_date.month < as_of.latest_inspection_date.month
+    #" True for the 24 months before the newest inspection. Earlier months are thin: the source keeps ~3 years per open restaurant.
+    is_last_24_months is inspection_date.month >= as_of.latest_inspection_date.month - 24 months
+
+    #" Inspection program, from the first half of the inspection type. 'Cycle inspection' is the regular graded program.
+    program is
+      pick 'Cycle inspection' when inspection_type ~ 'Cycle Inspection%'
+      pick 'Pre-permit (operational)' when inspection_type ~ 'Pre-permit (Operational)%'
+      pick 'Pre-permit (non-operational)' when inspection_type ~ 'Pre-permit (Non-operational)%'
+      pick 'Administrative' when inspection_type ~ 'Administrative Miscellaneous%'
+      pick 'Smoke-Free Air Act' when inspection_type ~ 'Smoke-Free Air Act%'
+      pick 'Calorie posting' when inspection_type ~ 'Calorie Posting%'
+      pick 'Trans fat' when inspection_type ~ 'Trans Fat%'
+      pick 'Sodium warning' when inspection_type ~ 'Sodium Warning%'
+      pick 'Inter-agency task force' when inspection_type ~ 'Inter-Agency Task Force%'
+      pick 'Accelerated inspection' when inspection_type ~ 'Accelerated Inspection Program%'
+      pick 'Not yet inspected' when inspection_type is null
+      else 'Other'
+    #" Stage of the inspection: Initial, Re-inspection, Reopening or Compliance, from the second half of the inspection type.
+    inspection_stage is
+      pick 'Initial' when inspection_type ~ '%/ Initial Inspection'
+      pick 'Re-inspection' when inspection_type ~ '%/ Re-inspection'
+      pick 'Reopening' when inspection_type ~ '%/ Reopening Inspection'
+      pick 'Compliance' when inspection_type ~ '%Compliance Inspection'
+      pick 'Not yet inspected' when inspection_type is null
+      else 'Other'
+    #" Outcome of the inspection, from the ACTION field: Violations cited, No violations, Closed, Re-closed, Re-opened.
+    result is
+      pick 'Violations cited' when action ~ 'Violations were cited%'
+      pick 'No violations' when action ~ 'No violations%'
+      pick 'Closed by DOHMH' when action ~ 'Establishment Closed%'
+      pick 'Re-closed by DOHMH' when action ~ 'Establishment re-closed%'
+      pick 'Re-opened by DOHMH' when action ~ 'Establishment re-opened%'
+      else 'Not yet inspected'
+    #" True when the Health Department closed (or re-closed) the restaurant at this inspection.
+    is_closure is action ~ 'Establishment Closed%' or action ~ 'Establishment re-closed%'
+
+    #" Inspection score: points for violations, so LOWER IS BETTER. 0-13 earns an A, 14-27 a B, 28+ a C.
+    inspection_score is score
+    #" Score band matching the letter-grade cut-offs: A range (0-13), B range (14-27), C range (28+).
+    score_band is
+      pick 'A range (0-13)' when score <= 13
+      pick 'B range (14-27)' when score <= 27
+      pick 'C range (28+)' when score >= 28
+      else 'No score'
+    #" Letter grade given at this inspection. Most inspections get none: only some cycle inspections are graded.
+    grade_name is
+      pick 'A' when grade = 'A'
+      pick 'B' when grade = 'B'
+      pick 'C' when grade = 'C'
+      pick 'Grade pending' when grade = 'Z' or grade = 'P'
+      pick 'Not yet graded' when grade = 'N'
+      else 'No grade'
+
+    #" Whether the violation is critical (most likely to cause food-borne illness). 'No violation' for rows without one.
+    severity is
+      pick 'Critical' when critical_flag = 'Critical'
+      pick 'Not critical' when critical_flag = 'Not Critical'
+      else 'No violation'
+    #" Short name of the violation: the first sentence of its description. Codes are reused over time, so group by this.
+    violation is regexp_extract(violation_description, r'^[^.;]*')
+    #" Full official violation description.
+    violation_detail is violation_description
+    #" True when the violation is evidence of mice, rats, roaches or flies (not just conditions that attract them).
+    is_pest_evidence is lower(violation_description) ~ r'evidence of (mice|rats|roaches|flying insects)|live (mice|rats|roaches)|filth flies'
+    #" Which pest a pest-evidence violation is about: Mice, Rats, Roaches or Flies. Null for other violations.
+    pest_type is
+      pick 'Mice' when lower(violation_description) ~ r'evidence of mice|live mice'
+      pick 'Rats' when lower(violation_description) ~ r'evidence of rats|live rats'
+      pick 'Roaches' when lower(violation_description) ~ r'evidence of roaches|live roaches'
+      pick 'Flies' when lower(violation_description) ~ r'filth flies|flying insects'
+      else null
+
+  // Public only so the inspections source below can be built from it;
+  // restaurant_rows itself is not exported by index.malloy.
+  public view:
+    #" Collapses violation rows to one row per inspection. Used to build the inspections source.
+    one_row_per_inspection is {
+      where: is_inspected
+      group_by:
+        inspection_key, camis, restaurant_name, address, zip_code, borough, cuisine,
+        community_district, latitude, longitude,
+        inspection_date, inspection_month, inspection_year, inspection_weekday, is_complete_month, is_last_24_months,
+        program, inspection_stage, result, is_closure, inspection_score, score_band, grade_name
+      aggregate:
+        violations_cited is count() { where: violation_detail is not null }
+        critical_violations is count() { where: severity = 'Critical' }
+        pest_violations is count() { where: is_pest_evidence }
+    }
+}
+
+#" Every violation cited at NYC restaurant inspections in the last ~3 years: what was wrong, how critical, where.
+#(agent) One row per violation. For inspection counts, scores, grades or closure rates use the inspections source.
+#(agent) Group by `violation` (short name), not by code: DOHMH has reused codes with different meanings over time.
+source: violations is restaurant_rows extend {
+  where: is_inspected
+
+  public measure:
+    #" Number of violations cited (rows with a violation; 'no violations' inspections count 0).
+    violation_count is count() { where: violation_detail is not null }
+    #" Number of critical violations: the ones most likely to cause food-borne illness.
+    critical_violation_count is count() { where: severity = 'Critical' }
+    # percent
+    #" Share of cited violations that are critical.
+    critical_share is critical_violation_count / nullif(violation_count, 0)
+    #" Number of violations for evidence of mice, rats, roaches or flies.
+    pest_violation_count is count() { where: is_pest_evidence }
+    #" Number of distinct inspections with at least one row here.
+    inspection_count is count(inspection_key)
+    #" Number of distinct restaurants (CAMIS permit numbers).
+    restaurant_count is count(camis)
+}
+
+#" One row per NYC restaurant inspection: scores, letter grades, closures and violation counts by place, cuisine and date.
+#(agent) Grain: one inspection (restaurant + date + inspection type). Restaurants not yet inspected are excluded.
+#(agent) LOWER score is better. Grades: only some cycle inspections give A/B/C; use grade_a_share, which ignores ungraded ones.
+#(agent) Restaurants that closed for good are dropped from the source data, so older months are undercounted.
+source: inspections is (restaurant_rows -> one_row_per_inspection) include {
+  public: *
+  internal: inspection_key
+} extend {
+  primary_key: inspection_key
+
+  public dimension:
+    #" True when at least one critical violation was cited.
+    has_critical_violation is critical_violations > 0
+    #" True when the inspection found evidence of mice, rats, roaches or flies.
+    has_pest_evidence is pest_violations > 0
+
+  public measure:
+    #" Number of inspections.
+    inspection_count is count()
+    #" Number of distinct restaurants (CAMIS permit numbers) inspected.
+    restaurant_count is count(camis)
+    # number="0.0"
+    #" Average inspection score, one vote per inspection. Lower is better (13 or less is an A).
+    avg_score is avg(inspection_score)
+    # percent
+    #" Share of letter-graded inspections (A, B or C) that got an A. Ungraded and pending inspections are left out.
+    grade_a_share is count() { where: grade_name = 'A' } / nullif(count() { where: grade_name = 'A' | 'B' | 'C' }, 0)
+    #" Number of inspections where the Health Department closed (or re-closed) the restaurant.
+    closure_count is count() { where: is_closure }
+    # percent
+    #" Share of inspections that ended in a closure.
+    closure_rate is closure_count / inspection_count
+    # percent
+    #" Share of inspections with evidence of mice, rats, roaches or flies.
+    pest_rate is count() { where: has_pest_evidence } / inspection_count
+    # percent
+    #" Share of inspections with at least one critical violation.
+    critical_rate is count() { where: has_critical_violation } / inspection_count
+    #" Total violations cited across these inspections.
+    total_violations is violations_cited.sum()
+    # number="0.0"
+    #" Average number of violations cited per inspection.
+    violations_per_inspection is violations_cited.sum() / inspection_count
+}

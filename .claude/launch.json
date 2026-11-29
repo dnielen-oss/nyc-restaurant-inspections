@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "dashboard-dev",
+      "runtimeExecutable": "malloyyo",
+      "runtimeArgs": ["dashboard", "dev", "-C", "datasets/nyc_restaurants"],
+      "port": 4173
+    }
+  ]
+}

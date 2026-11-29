@@ -1,0 +1,7 @@
+// Where the data lives. One source per Parquet file; the rest of the model builds on it.
+//
+// The Parquet is read from GitHub, so the published dashboard (DuckDB-WASM in the
+// viewer's browser) always reads the newest file the refresh workflow committed.
+// To work offline, swap in the local path:
+//   duckdb.table('data/nyc_restaurant_inspections.parquet')
+source: inspections_table is duckdb.table('https://raw.githubusercontent.com/dnielen-oss/nyc-restaurant-inspections/main/data/nyc_restaurant_inspections.parquet')

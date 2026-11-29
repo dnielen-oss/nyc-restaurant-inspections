@@ -1,0 +1,44 @@
+##! experimental { access_modifiers givens }
+
+// Dashboard filters. Each given becomes a control; an empty filter (f'') means "all".
+import "restaurants.malloy"
+
+given:
+  # label="Borough" control=select suggest { query=borough_suggest dimension=borough }
+  BOROUGH :: filter<string> is f''
+  # label="Cuisines" control=multiselect suggest { query=cuisine_suggest dimension=cuisine }
+  CUISINE :: filter<string> is f''
+  # label="Inspection program" control=select suggest { query=program_suggest dimension=program }
+  PROGRAM :: filter<string> is f''
+  # label="Inspection date"
+  PERIOD :: filter<date> is f''
+  # label="Inspection score (lower is better)" range_min=0 range_max=220
+  SCORE :: filter<number> is f''
+
+// Options for each control. Each list is narrowed by the OTHER filters, so it only
+// offers values that exist in the current selection, most common first.
+
+#" Boroughs, by number of inspections, within the chosen cuisines and program.
+query: borough_suggest is inspections -> {
+  where: cuisine ~ $CUISINE, program ~ $PROGRAM, inspection_date ~ $PERIOD
+  group_by: borough
+  aggregate: inspection_count
+  order_by: inspection_count desc
+}
+
+#" Cuisines, most inspected first, within the chosen borough and program.
+query: cuisine_suggest is inspections -> {
+  where: borough ~ $BOROUGH, program ~ $PROGRAM, inspection_date ~ $PERIOD
+  group_by: cuisine
+  aggregate: inspection_count
+  order_by: inspection_count desc
+  limit: 200
+}
+
+#" Inspection programs, most common first, within the chosen borough and cuisines.
+query: program_suggest is inspections -> {
+  where: borough ~ $BOROUGH, cuisine ~ $CUISINE, inspection_date ~ $PERIOD
+  group_by: program
+  aggregate: inspection_count
+  order_by: inspection_count desc
+}

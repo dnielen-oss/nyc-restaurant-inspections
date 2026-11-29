@@ -1,0 +1,128 @@
+##! experimental { access_modifiers givens }
+
+// Bare imports: the model's sources, plus the givens so the controls render.
+import "../restaurants.malloy"
+import "../givens.malloy"
+
+#" How clean are NYC restaurants? Inspections, scores, grades and closures, by month, borough and cuisine.
+# artifact { title="NYC Restaurant Inspections" } dashboard { columns=6 }
+query: overview is inspections -> {
+  where:
+    borough ~ $BOROUGH,
+    cuisine ~ $CUISINE,
+    program ~ $PROGRAM,
+    inspection_date ~ $PERIOD,
+    inspection_score ~ $SCORE
+
+  # colspan=2
+  aggregate:
+    # label="Inspections"
+    inspection_count
+    # label="Restaurants inspected"
+    restaurant_count
+    # label="Average score (lower is better)"
+    avg_score
+    # label="Graded A"
+    grade_a_share
+    # label="Pests found"
+    pest_rate
+    # label="Closed by inspector"
+    closure_rate
+
+  # colspan=3
+  nest:
+    # break
+    # label="Inspections per month (last 24 complete months)"
+    # line_chart { x=inspection_month y=inspection_count }
+    inspections_by_month is {
+      where: is_complete_month and is_last_24_months
+      group_by: # label="Month"
+        inspection_month
+      aggregate: # label="Inspections"
+        inspection_count
+      order_by: inspection_month
+    }
+
+    # label="Average score per month (lower is better)"
+    # line_chart { x=inspection_month y=avg_score }
+    score_by_month is {
+      where: is_complete_month and is_last_24_months
+      group_by: # label="Month"
+        inspection_month
+      aggregate: # label="Average score"
+        avg_score
+      order_by: inspection_month
+    }
+
+    # label="Letter grades given"
+    # bar_chart { x=grade_name y=inspection_count }
+    grades is {
+      where: grade_name = 'A' | 'B' | 'C'
+      group_by: # label="Grade"
+        grade_name
+      aggregate: # label="Inspections"
+        inspection_count
+      order_by: grade_name
+    }
+
+    # label="Average score by borough"
+    # bar_chart { x=borough y=avg_score }
+    score_by_borough is {
+      where: borough != 'Unknown'
+      group_by: # label="Borough"
+        borough
+      aggregate: # label="Average score"
+        avg_score
+      order_by: avg_score desc
+    }
+
+    # label="Cuisines with the worst average score (200+ inspections)"
+    # bar_chart { x=cuisine y=avg_score }
+    worst_cuisines is {
+      group_by: # label="Cuisine"
+        cuisine
+      aggregate:
+        # label="Average score"
+        avg_score
+        # label="Inspections"
+        inspection_count
+      having: inspection_count >= 200
+      order_by: avg_score desc
+      limit: 15
+    }
+
+    # label="Share of inspections finding pests, by borough"
+    # bar_chart { x=borough y=pest_rate }
+    pests_by_borough is {
+      where: borough != 'Unknown'
+      group_by: # label="Borough"
+        borough
+      aggregate: # label="Pests found"
+        pest_rate
+      order_by: pest_rate desc
+    }
+
+    # colspan=6
+    # label="Most recent closures"
+    recent_closures is {
+      where: is_closure
+      group_by:
+        # label="Date"
+        inspection_date
+        # label="Restaurant"
+        restaurant_name
+        # label="Borough"
+        borough
+        # label="Cuisine"
+        cuisine
+        # label="Address"
+        address
+      aggregate:
+        # label="Score"
+        score is inspection_score.max()
+        # label="Violations"
+        violations is total_violations
+      order_by: inspection_date desc
+      limit: 25
+    }
+}
