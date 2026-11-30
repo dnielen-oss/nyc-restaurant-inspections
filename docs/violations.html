@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Violations &amp; Pests · NYC Restaurant Inspections</title>
+<link rel="stylesheet" href="./assets/site.css">
+
+<style id="dash-tabs-css">
+.dash-tabs{display:flex;gap:2px;flex-wrap:wrap;align-items:center}
+.dash-tabs a{color:#c9ced6;text-decoration:none;padding:6px 12px;border-radius:6px;font:13px system-ui,-apple-system,sans-serif;white-space:nowrap}
+.dash-tabs a:hover{background:#1f232a;color:#fff}
+.dash-tabs a.on{background:#fff;color:#000;font-weight:600}
+</style>
+</head>
+<body>
+<nav class="dash-nav"><a class="brand" href="./" title="Home" aria-label="Home"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 10.2 12 3.5l9 6.7"/><path d="M5.2 8.9V20h13.6V8.9"/><path d="M9.6 20v-6.2h4.8V20"/></svg></a><div class="dash-tabs" role="navigation" aria-label="Dashboards"><a href="./overview.html">Overview</a><a href="./closures_map.html">Closures</a><a href="./violations.html" class="on" aria-current="page">Violations &amp; Pests</a></div></nav>
+<script>
+(function(){
+  var p=document.querySelector('.dash-pick'); if(!p) return;
+  var btn=p.querySelector(':scope>button'), inp=p.querySelector('.filter input');
+  var grps=[].slice.call(p.querySelectorAll('.grp'));
+  var none=p.querySelector('.empty');
+  // How the page rendered: which branch holds the dashboard you are on. A
+  // cleared search restores this rather than whatever the search expanded.
+  var init=grps.map(function(g){return g.dataset.open==='1';});
+  function setOpen(g,on){
+    g.dataset.open=on?'1':'0';
+    var b=g.querySelector('.branch'); if(b) b.setAttribute('aria-expanded',on?'true':'false');
+  }
+  function openState(on){
+    p.dataset.open=on?'1':'0';
+    btn.setAttribute('aria-expanded',on?'true':'false');
+    if(!on&&inp){inp.value='';apply('');}
+    if(on&&inp){inp.focus();}
+  }
+  function apply(q){
+    q=q.trim().toLowerCase();
+    var hits=0;
+    grps.forEach(function(g,i){
+      var ds=g.dataset.ds||'', dsHit=!!q&&ds.indexOf(q)>=0;
+      var any=false;
+      [].slice.call(g.querySelectorAll('.leaf')).forEach(function(a){
+        var hit=!q||dsHit||(a.dataset.find||'').indexOf(q)>=0;
+        a.style.display=hit?'':'none'; if(hit){any=true;hits++;}
+      });
+      g.style.display=any?'':'none';
+      // While searching, everything that survived is open; with the box empty,
+      // back to how the page rendered.
+      setOpen(g,q?any:init[i]);
+    });
+    if(none) none.hidden=!q||hits>0;
+  }
+  btn.addEventListener('click',function(e){e.stopPropagation();openState(p.dataset.open!=='1');});
+  grps.forEach(function(g){
+    var b=g.querySelector('.branch'); if(!b) return;
+    b.addEventListener('click',function(e){
+      e.stopPropagation();
+      setOpen(g,g.dataset.open!=='1');
+    });
+  });
+  if(inp){inp.addEventListener('input',function(){apply(inp.value);});
+          inp.addEventListener('click',function(e){e.stopPropagation();});}
+  // Chrome inside the panel is not a dismissal — padding and the filter row's
+  // margin used to bubble to the document handler and close the menu.
+  var panel=p.querySelector('.panel');
+  if(panel) panel.addEventListener('click',function(e){e.stopPropagation();});
+  document.addEventListener('click',function(){ if(p.dataset.open==='1') openState(false); });
+  document.addEventListener('keydown',function(e){ if(e.key==='Escape') openState(false); });
+})();
+</script>
+<div id="root"></div>
+<script>
+window.__DASHBOARD__ = {"name":"violations","query":"violations_page","title":"Violations & Pests","description":"What do inspectors find? The most common violations, how many are critical, and when they're cited.","entryFile":"dashboards\\violations.malloy"};
+// Given SPECS (label/type/default/suggest) are introspected from the model's
+// given: declarations at BUILD time — the runtime reads them from here to draw
+// controls and seed initial values. Without them there are no controls and
+// every given starts empty.
+window.__GIVENS__ = [{"name":"BOROUGH","type":"filter\u003cstring\u003e","filterType":"string","default":"","tags":{"label":"Borough","control":"select"},"suggest":{"dimension":"borough","query":"borough_suggest"}},{"name":"CUISINE","type":"filter\u003cstring\u003e","filterType":"string","default":"","tags":{"label":"Cuisines","control":"multiselect"},"suggest":{"dimension":"cuisine","query":"cuisine_suggest"}},{"name":"PROGRAM","type":"filter\u003cstring\u003e","filterType":"string","default":"","tags":{"label":"Inspection program","control":"select"},"suggest":{"dimension":"program","query":"program_suggest"}},{"name":"GRADE","type":"filter\u003cstring\u003e","filterType":"string","default":"","tags":{"label":"Letter grade","control":"multiselect"},"suggest":{"dimension":"grade_name","query":"grade_suggest"}},{"name":"PERIOD","type":"filter\u003cdate\u003e","filterType":"date","default":"","tags":{"label":"Inspection date"}},{"name":"SCORE","type":"filter\u003cnumber\u003e","filterType":"number","default":"","tags":{"label":"Inspection score (lower is better)","range_min":0,"range_max":220}}];
+// __INITIAL_GIVENS__ is NOT set here on purpose: the entry bundle sets it from
+// location.search using shared/givens-url, the same encoder the dev server uses.
+// An inline copy is what drifted last time (it stripped the dollar-sign prefix
+// the runtime keys off, so every shareable link fell back to defaults).
+</script>
+<script src="./assets/model-files.js"></script>
+<script type="module" src="./assets/violations.js"></script>
+</body>
+</html>
