@@ -32,7 +32,10 @@ jobs:
       # Downloads the CSV, writes data/nyc_restaurant_inspections.parquet,
       # and exits with an error if the file has 0 rows.
       - name: Download and convert to Parquet
-        run: malloyyo sql -f scripts/build_data.sql
+        # DuckDB won't create the data/ folder, and git doesn't keep empty folders
+        run: |
+          mkdir -p data
+          malloyyo sql -f scripts/build_data.sql
         env:
           MALLOYYO_NO_UPDATE_CHECK: "1"
 
