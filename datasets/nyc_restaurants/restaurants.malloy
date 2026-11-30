@@ -9,6 +9,16 @@ import "storage.malloy"
 
 #" Raw rows (one per violation cited), with readable dimensions. Use violations or inspections instead.
 source: restaurant_rows is inspections_table include {
+  // the raw columns that stay public, with their descriptions
+  public:
+    #" Restaurant permit number (CAMIS): identifies one restaurant across all its inspections. Count it for numbers of restaurants.
+    camis
+    #" Date of the inspection. Null for restaurants that haven't been inspected yet.
+    inspection_date
+    #" Latitude of the restaurant. Null when no location was recorded (the source's 0 means missing).
+    latitude
+    #" Longitude of the restaurant. Null when no location was recorded (the source's 0 means missing).
+    longitude
   public: *
   // raw source columns: replaced by borough, cuisine, result, program, inspection_stage,
   // grade_name, severity and violation below, or identifiers nobody should group by
@@ -157,8 +167,11 @@ source: restaurant_rows is inspections_table include {
         inspection_date, inspection_month, inspection_year, inspection_weekday, is_complete_month, is_last_24_months,
         program, inspection_stage, result, is_closure, is_closed_at_inspection, inspection_score, score_band, grade_name
       aggregate:
+        #" Number of violations cited at this inspection (0 for an inspection with no violations).
         violations_cited is count() { where: violation_detail is not null }
+        #" Number of critical violations cited at this inspection.
         critical_violations is count() { where: severity = 'Critical' }
+        #" Number of violations at this inspection that were evidence of mice, rats, roaches or flies.
         pest_violations is count() { where: is_pest_evidence }
     }
 }
@@ -190,6 +203,16 @@ source: violations is restaurant_rows extend {
 #(agent) LOWER score is better. Grades: only some cycle inspections give A/B/C; use grade_a_share, which ignores ungraded ones.
 #(agent) Restaurants that closed for good are dropped from the source data, so older months are undercounted.
 source: inspections is (restaurant_rows -> one_row_per_inspection) include {
+  // raw columns lose their descriptions through the view above, so describe them again
+  public:
+    #" Restaurant permit number (CAMIS): identifies one restaurant across all its inspections. Count it for numbers of restaurants.
+    camis
+    #" Date of the inspection.
+    inspection_date
+    #" Latitude of the restaurant. Null when no location was recorded (the source's 0 means missing).
+    latitude
+    #" Longitude of the restaurant. Null when no location was recorded (the source's 0 means missing).
+    longitude
   public: *
   internal: inspection_key
 } extend {

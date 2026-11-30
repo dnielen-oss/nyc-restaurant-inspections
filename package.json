@@ -1,0 +1,8 @@
+{
+  "name": "nyc-restaurant-inspections",
+  "private": true,
+  "description": "Dashboard dependencies bundled into docs/ by `malloyyo dashboard bundle` (Plotly draws the Restaurant Closures street map).",
+  "dependencies": {
+    "plotly.js-dist-min": "3.1.0"
+  }
+}

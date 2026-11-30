@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import Plotly from "plotly.js-dist-min";
 import { Controls, VegaChart, useQuery } from "@malloyyo/dashboard";
 
 // Line charts: draw the line WITHOUT hover values and the points WITH them. A line is
@@ -95,21 +96,17 @@ function HoverChart(props) {
 // heatmap with a details box, and the top ZIP codes. All queries read the same
 // filtered source, so everything follows every filter.
 //
-// The map is drawn as plain SVG squares (not a Vega chart) so that hovering a square
-// shows its location and closures right away, and clicking a square keeps it shown.
+// The map draws each ~1 km square as a polygon on a street basemap, with Plotly's
+// "choroplethmap" (MapLibre-based, no Mapbox token) and CARTO's free "carto-positron"
+// tiles, the same approach as the LA Crime Map. Hovering a square shows its location
+// and closures in the details box; clicking a square keeps it shown. The street tiles
+// load from CARTO's servers, so they show in the built site (docs/) but not in
+// `malloyyo dashboard dev`, whose sandboxed preview has no network.
 
-// The map's frame: NYC's extent, in degrees. 0.43 degrees of latitude and 0.57 of
-// longitude are both about 47 km here, so a square plot keeps the city's shape.
-const LAT = [40.49, 40.92];
-const LON = [-74.26, -73.69];
 const CELL_LAT = 0.01;   // must match closures_map.malloy
 const CELL_LON = 0.0125;
-const SIZE = 560;        // drawing size in px (the SVG scales down on narrow screens)
-
-const xOf = (lon) => ((lon - LON[0]) / (LON[1] - LON[0])) * SIZE;
-const yOf = (lat) => SIZE - ((lat - LAT[0]) / (LAT[1] - LAT[0])) * SIZE;
-const CELL_W = (CELL_LON / (LON[1] - LON[0])) * SIZE;
-const CELL_H = (CELL_LAT / (LAT[1] - LAT[0])) * SIZE;
+const MAP_VIEW = { center: { lat: 40.705, lon: -73.975 }, zoom: 9.4 }; // all five boroughs
+const MAP_HEIGHT = 600;
 
 // Color: light gray for 0 closures, then orange to dark red. Square-root scale, so a
 // few very busy squares don't wash out all the others.
@@ -321,74 +318,157 @@ function Legend({ max }) {
   );
 }
 
+const cellKey = (r) => `${r.lat_cell}|${r.lon_cell}`;
+
+// One GeoJSON square per grid cell, in real map coordinates.
+function cellPolygon(r) {
+  const lat0 = Number(r.lat_cell), lon0 = Number(r.lon_cell);
+  const lat1 = lat0 + CELL_LAT, lon1 = lon0 + CELL_LON;
+  return {
+    type: "Feature",
+    id: cellKey(r),
+    properties: {},
+    geometry: { type: "Polygon", coordinates: [[[lon0, lat0], [lon1, lat0], [lon1, lat1], [lon0, lat1], [lon0, lat0]]] },
+  };
+}
+
+// Plotly's color scale, built from colorFor() so the squares use exactly the same
+// colors (square-root scale, gray at 0) as the legend under the map.
+function plotlyColorscale(max) {
+  const steps = 24;
+  return Array.from({ length: steps + 1 }, (_, i) => {
+    const v = i / steps;
+    return [v, colorFor(v * max, max)];
+  });
+}
+
+function StreetMap({ cells, max, shown, onHover, onUnhover, onClick }) {
+  const ref = useRef(null);
+  const geojson = useMemo(() => ({ type: "FeatureCollection", features: cells.map(cellPolygon) }), [cells]);
+  // Handlers change every render; Plotly's listeners are attached once and read these refs.
+  const handlers = useRef({});
+  handlers.current = { onHover, onUnhover, onClick };
+  const attached = useRef(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const squares = {
+      type: "choroplethmap",
+      geojson,
+      featureidkey: "id",
+      locations: cells.map(cellKey),
+      z: cells.map((r) => Number(r.closures)),
+      zmin: 0,
+      zmax: Math.max(1, max),
+      colorscale: plotlyColorscale(Math.max(1, max)),
+      showscale: false,
+      marker: { opacity: 0.72, line: { width: 0.4, color: "#ffffff" } },
+      hoverinfo: "none", // the details box shows the numbers; "none" still fires hover events
+      // Draw above every basemap layer. Plotly's default puts polygons just above the
+      // water layer, where CARTO's filled land layers cover them once the tiles load.
+      below: "",
+    };
+    // The hovered or pinned square, drawn on top with a dark outline.
+    const outline = shown ? [{
+      type: "choroplethmap",
+      geojson: { type: "FeatureCollection", features: [cellPolygon(shown)] },
+      featureidkey: "id",
+      locations: [cellKey(shown)],
+      z: [0],
+      colorscale: [[0, "rgba(0,0,0,0)"], [1, "rgba(0,0,0,0)"]],
+      showscale: false,
+      marker: { line: { width: 2.5, color: "#111827" } },
+      hoverinfo: "skip",
+      below: "",
+    }] : [];
+    // Only add the squares once there is data. A squares trace first drawn with no rows
+    // gets a hidden map layer that Plotly doesn't unhide when the rows arrive (seen as
+    // a basemap with no squares, depending on load timing); adding the trace fresh
+    // always creates a visible layer.
+    const traces = cells.length ? [squares, ...outline] : [];
+    Plotly.react(el, traces, {
+      height: MAP_HEIGHT,
+      margin: { l: 0, r: 0, t: 0, b: 0 },
+      paper_bgcolor: "rgba(0,0,0,0)",
+      map: { style: "carto-positron", ...MAP_VIEW },
+      uirevision: "keep-view", // filter changes and hovering don't reset the user's pan/zoom
+    }, {
+      responsive: true,
+      displaylogo: false,
+      scrollZoom: false, // the page scrolls normally; zoom with the map's +/- buttons
+    }).then(() => {
+      // Attach Plotly's event listeners once, after the first draw creates them.
+      if (attached.current) return;
+      attached.current = true;
+      const keyOf = (e) => e && e.points && e.points[0] && e.points[0].location;
+      el.on("plotly_hover", (e) => handlers.current.onHover(keyOf(e)));
+      el.on("plotly_unhover", () => handlers.current.onUnhover());
+      el.on("plotly_click", (e) => handlers.current.onClick(keyOf(e)));
+    });
+  }, [geojson, cells, max, shown]);
+
+  // Plotly's "responsive" option only follows window resizes; the card also changes
+  // width as the layout settles, so resize the map whenever its own box changes.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return undefined;
+    const ro = new ResizeObserver(() => {
+      if (el._fullLayout) Plotly.Plots.resize(el);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => () => ref.current && Plotly.purge(ref.current), []);
+
+  return (
+    <div
+      ref={ref}
+      style={{ width: "100%", height: MAP_HEIGHT, borderRadius: 6, overflow: "hidden" }}
+      role="img"
+      aria-label="Map of restaurant closures across New York City, in squares about 1 km across"
+    />
+  );
+}
+
 function ClosuresMap({ givens }) {
   const { rows, loading, error } = useQuery({ query: "closures_map", givens });
   const [hovered, setHovered] = useState(null);
   const [pinned, setPinned] = useState(null);
   const cells = rows || [];
   const max = cells.reduce((m, r) => Math.max(m, Number(r.closures)), 0);
-  const key = (r) => `${r.lat_cell}|${r.lon_cell}`;
+  const byKey = useMemo(() => new Map(cells.map((r) => [cellKey(r), r])), [cells]);
   // A pinned square stays shown until you unpin it or click it again.
-  const pinnedCell = pinned ? cells.find((r) => key(r) === pinned) : null;
+  const pinnedCell = pinned ? byKey.get(pinned) || null : null;
   const shown = pinnedCell || hovered;
 
   return (
     <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-start" }}>
-      <div style={card}>
+      <div style={{ ...card, flex: "999 1 560px", minWidth: 0 }}>
         <h2 style={{ margin: "0 0 4px", fontSize: 15 }}>Closures Across the City</h2>
         <p style={{ ...muted, margin: "0 0 12px" }}>
-          Each square is about 1 km across. Gray squares had inspections but no closures; darker red means more closures.
+          Each square is about 1 km across. Gray squares had inspections but no closures; darker red means more closures. Use the +/− buttons or drag to zoom and pan.
         </p>
         {error ? <p style={{ color: "var(--dash-danger)" }}>{String(error.message || error)}</p> : null}
         {loading && !rows ? <p style={muted}>Loading…</p> : null}
-        <svg
-          viewBox={`0 0 ${SIZE} ${SIZE}`}
-          style={{ width: "100%", maxWidth: SIZE, display: "block" }}
-          onMouseLeave={() => setHovered(null)}
-          role="img"
-          aria-label="Heatmap of restaurant closures across New York City"
-        >
-          {cells.map((r) => {
-            const k = key(r);
-            const active = shown && key(shown) === k;
-            return (
-              <rect
-                key={k}
-                x={xOf(Number(r.lon_cell))}
-                y={yOf(Number(r.lat_cell) + CELL_LAT)}
-                width={CELL_W}
-                height={CELL_H}
-                fill={colorFor(Number(r.closures), max)}
-                stroke={active ? "#111827" : "#ffffff"}
-                strokeWidth={active ? 2 : 0.5}
-                style={{ cursor: "pointer" }}
-                onMouseEnter={() => setHovered(r)}
-                onClick={() => setPinned(pinned === k ? null : k)}
-              />
-            );
-          })}
-          {/* draw the highlighted square last so its outline sits on top */}
-          {shown ? (
-            <rect
-              x={xOf(Number(shown.lon_cell))}
-              y={yOf(Number(shown.lat_cell) + CELL_LAT)}
-              width={CELL_W}
-              height={CELL_H}
-              fill="none"
-              stroke="#111827"
-              strokeWidth={2}
-              pointerEvents="none"
-            />
-          ) : null}
-        </svg>
+        <StreetMap
+          cells={cells}
+          max={max}
+          shown={shown}
+          onHover={(k) => setHovered(byKey.get(k) || null)}
+          onUnhover={() => setHovered(null)}
+          onClick={(k) => k && setPinned((p) => (p === k ? null : k))}
+        />
         <Legend max={max} />
         <UnmappedNote givens={givens} />
       </div>
-      {/* The details box and ZIP table fill the rest of the row: side by side on wide
-          screens, stacked when there's less room. */}
+      {/* One narrow column beside the map: the details box with the ZIP table under it,
+          so the map card gets the rest of the width. On narrow screens the column drops
+          below the map. */}
       <div style={{
-        flex: "1 1 300px", minWidth: 0, display: "grid", gap: 16, alignItems: "start",
-        gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))",
+        flex: "1 1 340px", maxWidth: 440, minWidth: 0,
+        display: "flex", flexDirection: "column", gap: 16,
       }}>
         <Details cell={shown} pinned={!!pinnedCell} onUnpin={() => setPinned(null)} />
         <TopZips givens={givens} />

@@ -1,88 +1,104 @@
 # Prompts
 
-I built this project in one conversation with Claude Code. My first prompt was the whole assignment,
-pasted in, so most of the step-by-step instructions came from the assignment's prompt templates. My
-part was choosing the data, deciding where the project lives, checking what the AI built, and deciding
-when it was ready to publish. These are my five most important prompts, in order.
+I built this project in one long conversation with Claude Code. My first prompt was the whole
+assignment, pasted in, so the first version came from the assignment's prompt templates. After that I
+steered it: I chose the data, looked at every page, asked for the charts and changes I wanted, passed
+on review notes, and decided what was good enough. These are my five most important prompts, in order,
+quoted as I sent them.
 
-## 1. The assignment itself
+## 1. The assignment, and choosing the data
 
-I pasted the full assignment as my first message. It includes the prompt templates for each step: the
-DuckDB download script and GitHub Action (Step 4), the Malloy model (Step 5), and the dashboard filters
-as givens (Step 8). Claude started by checking that my tools were installed (git, the GitHub CLI,
-Node, malloyyo), then asked me to choose a dataset and a folder.
-
-## 2. Choosing the dataset
+I pasted the full assignment as my first message. It includes prompt templates for each step: the
+DuckDB download script and GitHub Action, the Malloy model, and the dashboard filters. Claude checked
+my tools, then asked me to pick a dataset and a folder. I answered:
 
 > NYC restaurant inspections
 
-Claude offered a few datasets that fit the requirements, and I picked the DOHMH New York City
-Restaurant Inspection Results from NYC Open Data
-(<https://data.cityofnewyork.us/Health/DOHMH-New-York-City-Restaurant-Inspection-Results/43nn-pn8j>).
-Before building anything, it checked the portal: updated daily, 295,706 rows, a mix of categories
-(cuisine, grade, borough), places (ZIP code, latitude/longitude) and amounts (score).
+That's the DOHMH New York City Restaurant Inspection Results from NYC Open Data, updated daily, with
+about 296,000 rows mixing categories (cuisine, grade, borough), places (ZIP code, latitude/longitude)
+and amounts (score). Claude checked the portal before building anything.
 
-## 3. A chart I wanted
-
-> Add a chart showing which ZIP codes have the most closures.
-
-After reviewing the dashboard, I wanted to see where the Health Department closes restaurants, not
-just how often. Claude first queried closures by ZIP code to check the data, then added a bar chart of
-the 15 ZIP codes with the most closures to the Overview page, each labeled with its borough
-(11220 Brooklyn is first, with 49). Like every chart, it follows the filters: pick Queens and it shows
-only Queens ZIP codes.
-
-## 4. A filter I wanted
-
-> Add a filter for letter grade.
-
-Claude added a Letter grade multi-select to the dashboard pages, listing A, B, C, Grade pending,
-Not yet graded and No grade, in that order. Like the other dropdowns, its options narrow to the grades
-that exist under the other filters, and the other dropdowns narrow by grade. Picking C shows 2,177
-inspections with an average score of 36.4, and pests at 66% of them, against 29% overall.
-
-## 5. Turning the ZIP chart into a map
+## 2. A map of where restaurants get closed
 
 > for zip codes with the most closures, can we make that into a heatmap?
 
-A map with real ZIP code borders wasn't possible: custom charts run without network access, so they
-can't load the border shapes. Claude offered two kinds of heatmap, and I chose a city map. It is now its
-own page, "Where Restaurants Get Closed": restaurant locations grouped into squares about 1 km across,
-gray where there were inspections but no closures and darker red for more closures, with the top ten
-ZIP codes listed beside it. The outline of the city appears from the data itself, and the hot spots are
-lower Manhattan and Flushing, Queens. It follows the same filters as the other pages.
-
-When I tried it, I wanted more out of the map, so I followed up with:
+I had asked for a ZIP code bar chart earlier and wanted to see the pattern on a map instead. Claude
+told me a real map wasn't possible because custom charts have no network access to load map shapes or
+tiles (that turned out to be wrong; see below). It offered two kinds of heatmap and I chose a city
+heatmap: restaurant locations grouped into squares about 1 km across, drawn without a basemap. Then I
+followed up:
 
 > Can you make it so that when you interact with the map, you get the location and the number of
 > closures in that square on the map?
 
-The first version only had the chart library's slow, plain browser tooltip. Claude redrew the map as
-clickable squares with a details box beside it. Hovering a square shows its borough, its number of
-closures, the ZIP codes in it, its coordinates, and its inspections, restaurants and closure rate.
-Clicking a square pins it so you can read it. The busiest square, in lower Manhattan (ZIP codes 10002,
-10007, 10013 and 10038), had 65 closures out of 2,046 inspections.
+Now hovering a square shows its borough, ZIP codes, closures, inspections and closure rate, and
+clicking pins it. This grew into its own page, Restaurant Closures.
+
+## 3. Colors that mean something
+
+> On the NYC Restaurant Inspections page, please color-code the letter inspections as well as the
+> Boroughs
+
+This looked like a small request but changed how the site is built. malloyyo's built-in charts give
+the first color to the tallest bar, so a borough came out blue in one chart and orange in the next.
+Claude explained the trade-off and I chose to rebuild the pages as custom components, so every grade,
+borough, severity and pest keeps one color everywhere. Later I adjusted the palette twice, to muted
+colors and then to the jewel tones the site uses now.
+
+## 4. Checking how closures are counted
+
+I pasted in a list of review notes about the Restaurant Closures page. The first one was:
+
+> 1. Check how re-closures are counted. This is the important one.
+
+The note explained that a "re-closed" action probably means a restaurant failed its follow-up
+inspection and stayed closed, so it's one closure that lasted longer, not a new one. It turned out to
+be right, and it changed the numbers on every page (see below). The same notes led to grouping the
+closure reasons into kinds of violation, a closure-rate view of the ZIP table, and a caveat on the
+trend chart.
+
+## 5. A real street map under the squares
+
+> Check how the LA Crime Map repository loads its basemap tiles in crime_map.jsx, and
+> which malloyyo version it uses. Would updating my malloyyo let my closures map show the same kind of
+> street basemap under my existing squares, without a Mapbox token? Don't change anything yet. Tell me
+> what it would take.
+
+I asked for an investigation first, before any changes. Claude found the LA map uses Plotly's map
+traces with free CARTO street tiles, and that updating malloyyo wasn't needed. Then I told it to go
+ahead: commit first, keep `node_modules` out of git, rebuild the site, serve it locally so I could
+check it in my browser, and confirm the squares showed the same totals as before. They did: 623
+squares and 1,361 mapped closures.
+
+**Other prompts along the way:** a letter grade filter; page tabs instead of a dropdown menu; more
+accurate page names and a new page order; title-case chart titles; one-sentence subtitles on every
+chart; review notes that switched the Violations & Pests charts from counts to rates (Manhattan looked
+worst only because it has the most restaurants); and several rounds of lining up chart axes.
 
 ## What the AI got wrong, and how it was caught
 
-The worst mistake was one that looked fine. The data has one row per violation, not per inspection, and
-each inspection's score is repeated on every violation row. If you average the `score` column directly,
-you get 25.6. The correct average, counting each inspection once, is 17.8. The naive number is 44% too
-high, because inspections with many violations get counted many times. Claude caught this itself: it
-checked that the score never changes within an inspection, then compared the model's average with both
-versions computed in plain SQL. The model now has a separate one-row-per-inspection source for scores,
-grades and rates.
+The biggest mistake was in counting closures. Claude's first version counted every inspection
+recorded as "Closed" or "re-closed", which gave 1,902 closures and made Gyro Express look like the
+worst repeat offender with 7. The review notes I passed on questioned this, and I asked Claude to
+check. It went through Gyro Express's inspection history by hand: 7 closure rows, but only 2 closures,
+in January 2024 and April 2026, each followed by failed reopening inspections and finally a
+reopening. Checking the whole dataset then showed two more traps: 137 failed reopenings were recorded
+as "Closed" rather than "re-closed", and 52 closures appeared twice on the same day. So simply ignoring
+"re-closed" wouldn't have fixed it. Claude now works out from each restaurant's history whether an
+inspection *started* a closure. That gives 1,376 closures, and only 75 restaurants closed more than
+once instead of 416.
 
-A second mistake: while exploring the data, Claude labeled violation code `04N` as "evidence of
-roaches", because its summary query took the alphabetically first description for each code. Later,
-the pest chart showed far fewer roach violations than that code suggested. It looked again and found
-that `04N` means flies in 11,542 of its 11,543 rows. The Health Department reuses violation codes with
-new meanings, so the model now groups violations by their description, never by their code.
+Claude was also wrong when it told me the heatmap couldn't be a real map. It said custom charts have
+no network access, so they can't load map tiles. That's only true of malloyyo's local preview, which
+runs pages in a sandbox. The published site loads its pages directly and can fetch tiles, just as it
+already fetched DuckDB from the web. I caught it when I asked how the LA Crime Map shows a street
+basemap: the answer was free CARTO tiles through Plotly, with no Mapbox token and no malloyyo update,
+and the Restaurant Closures map now sits on a real street map.
 
-malloyyo caught the smaller mistakes before anything reached the dashboard. Claude first put the access
-modifiers in front of each field (`public restaurant_name is …`) instead of on the block
-(`public dimension:`), and it tried to build the inspections source from an `internal` view. The
-compiler refused both, and Claude fixed them. One mistake got past `malloyyo lint`: for the heatmap,
-Claude first used a `Panel` component that this version of malloyyo doesn't allow on a custom page, and
-the page came up blank even though lint passed. Opening the page's frame directly showed the build
-error, and the map moved to its own page.
+Other things the AI got wrong were caught in different ways. Claude caught some itself by checking
+its work: averaging the score column directly gives 25.6 instead of the correct 17.8, because each
+inspection's score repeats on every violation row, and when it tested the street map in a built site,
+the squares disappeared under the map once its tiles loaded. I caught others by looking at the pages:
+chart labels were cut off on my wide screen, which I sent as a screenshot, and the axes of
+side-by-side charts didn't line up. And malloyyo's compiler caught Malloy syntax mistakes before
+anything reached the page.
