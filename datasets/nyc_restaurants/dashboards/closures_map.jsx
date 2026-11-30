@@ -145,7 +145,7 @@ const closuresOverTime = pointTips({
   encoding: {
     x: {
       field: "month", type: "temporal", title: null,
-      scale: { type: "utc" }, axis: { format: "%b %Y", labelAngle: -40, tickCount: 8 },
+      scale: { type: "utc" }, axis: { format: "%b %Y", labelAngle: 0, tickCount: 6, labelOverlap: true },
     },
     y: { field: "closures", type: "quantitative", title: "Closures" },
     tooltip: [
@@ -160,7 +160,7 @@ const closuresOverTime = pointTips({
 // common kind is drawn in ruby, the rest in a lighter tone, so the finding stands out.
 const closureReasons = {
   ...chartBase,
-  height: 300,
+  // same height (chartBase) as Closures over Time beside it, so their x-axes line up
   transform: [
     { joinaggregate: [{ op: "max", field: "share_of_closures", as: "top_share" }] },
     { calculate: "datum.share_of_closures === datum.top_share", as: "is_top" },
@@ -169,7 +169,7 @@ const closureReasons = {
   encoding: {
     y: { field: "violation_group", type: "nominal", title: null, sort: "-x", axis: { labelLimit: 220 } },
     x: {
-      field: "share_of_closures", type: "quantitative", title: "Share of closures citing it",
+      field: "share_of_closures", type: "quantitative", title: null, // the subtitle explains the shares
       axis: { format: ".0%" }, scale: { domain: [0, 1] },
     },
     color: {
@@ -526,7 +526,7 @@ export default function Dashboard({ dashboard, givens }) {
       <Summary givens={givens} />
       <ClosuresMap givens={givens} />
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))", gap: 16 }}>
-        <section style={{ ...card, minWidth: 0 }}>
+        <section style={{ ...card, minWidth: 0, display: "flex", flexDirection: "column" }}>
           <h2 style={{ margin: "0 0 2px", fontSize: 15 }}>Closures over Time</h2>
           <p style={{ ...muted, margin: "0 0 8px" }}>
             {inPeriod
@@ -534,12 +534,16 @@ export default function Dashboard({ dashboard, givens }) {
               : "Last 24 complete months. Pick an Inspection Date range to see other months."}
             {" "}Restaurants that have since gone out of business drop out of the data, so older months look lower than they really were.
           </p>
-          <HoverChart spec={closuresOverTime} query={inPeriod ? "closures_by_month_in_period" : "closures_by_month"} givens={givens} />
+          <div style={{ marginTop: "auto" }}>{/* chart at the card bottom, so the x-axes line up */}
+            <HoverChart spec={closuresOverTime} query={inPeriod ? "closures_by_month_in_period" : "closures_by_month"} givens={givens} />
+          </div>
         </section>
-        <section style={{ ...card, minWidth: 0 }}>
+        <section style={{ ...card, minWidth: 0, display: "flex", flexDirection: "column" }}>
           <h2 style={{ margin: "0 0 4px", fontSize: 15 }}>Why Restaurants Get Closed</h2>
           <ClosureReasonsNote givens={givens} />
-          <HoverChart spec={closureReasons} query="closure_reasons" givens={givens} />
+          <div style={{ marginTop: "auto" }}>
+            <HoverChart spec={closureReasons} query="closure_reasons" givens={givens} />
+          </div>
         </section>
       </div>
       <RepeatClosures givens={givens} />

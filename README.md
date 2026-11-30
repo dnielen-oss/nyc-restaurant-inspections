@@ -63,6 +63,12 @@ exist under the other filters: pick a borough and the cuisine list narrows to th
   that was open (`starts_closure`) gives 1,376. Example: Gyro Express (CAMIS 50098804) has 7 closure
   rows but 2 closures, in January 2024 and April 2026. Every closure number on the site (the KPIs,
   trend line, map, ZIP table, repeat closures and the reasons chart) uses `starts_closure`.
+- **"Not critical" isn't the same as harmless.** "Establishment is not free of harborage or conditions
+  conducive to rodents, insects or other pests" is classed as not critical, yet it was cited at about
+  80% of closures, more than any other single violation.
+- **Rates, not counts.** Where boroughs, days or months are compared, the Violations & Pests page
+  shows violations per inspection or the share of inspections, because counts mostly reflect how many
+  restaurants a borough has, which days inspectors work, and how many inspections there were.
 - **Violation groups.** "Why Restaurants Get Closed" groups violations into seven kinds (pests, food
   temperature, staff hygiene, cleaning, food handling, plumbing and facilities, signs and paperwork)
   by keywords in their descriptions; under 1% fall into "Other".

@@ -41,52 +41,69 @@ query: top_violations is filtered_violations -> {
   limit: 15
 }
 
-// Critical and not-critical violations per month. violations.jsx picks one:
+// Critical and not-critical violations PER INSPECTION, per month. Raw counts just
+// follow the number of inspections (which rose); per inspection shows whether
+// inspections are finding more problems. violations.jsx picks one:
 // severity_by_month (no Inspection Date picked: last 24 complete months) or
 // severity_by_month_in_period (a date range picked: every month in it).
 query: severity_by_month is filtered_violations -> {
-  where: is_complete_month and is_last_24_months and severity != 'No violation'
-  group_by:
-    month_start is inspection_month::string
-    severity
-  aggregate: violation_count
+  where: is_complete_month and is_last_24_months
+  group_by: month_start is inspection_month::string
+  aggregate:
+    inspections is inspection_count
+    critical_per_inspection is critical_violation_count / inspection_count
+    not_critical_per_inspection is violation_count { where: severity = 'Not critical' } / inspection_count
   order_by: month_start
 }
 
 query: severity_by_month_in_period is filtered_violations -> {
-  where: is_complete_month and severity != 'No violation'
-  group_by:
-    month_start is inspection_month::string
-    severity
-  aggregate: violation_count
+  where: is_complete_month
+  group_by: month_start is inspection_month::string
+  aggregate:
+    inspections is inspection_count
+    critical_per_inspection is critical_violation_count / inspection_count
+    not_critical_per_inspection is violation_count { where: severity = 'Not critical' } / inspection_count
   order_by: month_start
 }
 
-// Pest-evidence violations by pest: Mice, Rats, Roaches, Flies.
+// Share of inspections that found evidence of each pest (an inspection can find
+// several). One row; violations.jsx turns the four columns into four bars.
 query: pest_types is filtered_violations -> {
-  where: is_pest_evidence
-  group_by: pest_type
-  aggregate: pest_violation_count
-  order_by: pest_violation_count desc
+  aggregate:
+    inspections is inspection_count
+    mice is inspection_count { where: pest_type = 'Mice' } / inspection_count
+    flies is inspection_count { where: pest_type = 'Flies' } / inspection_count
+    roaches is inspection_count { where: pest_type = 'Roaches' } / inspection_count
+    rats is inspection_count { where: pest_type = 'Rats' } / inspection_count
 }
 
-// Violations per day of the week, Sunday to Saturday.
+// Violations PER INSPECTION by day of the week, Sunday to Saturday. Raw counts mostly
+// show when inspectors work (weekdays); per inspection asks whether some days'
+// inspections are tougher.
 query: by_weekday is filtered_violations -> {
   where: inspection_weekday is not null
   group_by: weekday is inspection_weekday
   aggregate:
-    violation_count
+    violations_per_inspection is violation_count / inspection_count
+    critical_per_inspection is critical_violation_count / inspection_count
+    inspections is inspection_count
     // a measure, so it sorts the days without becoming a column to group by
     weekday_sort is min(day_of_week(inspection_date))
   order_by: weekday_sort asc
 }
 
-// Pest-evidence violations per borough, split by pest.
+// Share of inspections finding each pest, per borough. Raw counts made Manhattan
+// look worst only because it has the most restaurants; a share compares boroughs
+// fairly (and matches the Overview's pest rate).
 query: pests_by_borough is filtered_violations -> {
-  where: is_pest_evidence and borough != 'Unknown'
-  group_by:
-    borough
-    pest_type
-  aggregate: pest_violation_count
+  where: borough != 'Unknown'
+  group_by: borough
+  aggregate:
+    inspections is inspection_count
+    mice is inspection_count { where: pest_type = 'Mice' } / inspection_count
+    flies is inspection_count { where: pest_type = 'Flies' } / inspection_count
+    roaches is inspection_count { where: pest_type = 'Roaches' } / inspection_count
+    rats is inspection_count { where: pest_type = 'Rats' } / inspection_count
+    any_pest is inspection_count { where: is_pest_evidence } / inspection_count
   order_by: borough
 }

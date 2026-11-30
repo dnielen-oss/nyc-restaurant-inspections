@@ -131,7 +131,7 @@ const base = {
 const monthTransform = [{ calculate: "toDate(slice(datum.month_start, 0, 10))", as: "month" }];
 const monthX = {
   field: "month", type: "temporal", title: null,
-  scale: { type: "utc" }, axis: { format: "%b %Y", labelAngle: -40, tickCount: 8 },
+  scale: { type: "utc" }, axis: { format: "%b %Y", labelAngle: 0, tickCount: 6, labelOverlap: true },
 };
 
 const inspectionsByMonth = pointTips({
@@ -166,7 +166,7 @@ const gradesChart = {
   ...base,
   mark: { type: "bar", tooltip: true, cornerRadiusEnd: 3 },
   encoding: {
-    x: { field: "grade", type: "nominal", title: "Grade", sort: ["A", "B", "C"], axis: { labelAngle: 0 } },
+    x: { field: "grade", type: "nominal", title: null, sort: ["A", "B", "C"], axis: { labelAngle: 0 } },
     y: { field: "inspection_count", type: "quantitative", title: "Inspections" },
     color: { field: "grade", type: "nominal", scale: colorScale(GRADE_COLORS) },
     tooltip: [
@@ -181,7 +181,7 @@ const gradesChart = {
 // separate bar charts, one per measure.)
 const boroughScatter = {
   ...base,
-  height: 280,
+  height: 320, // same as the cuisine chart beside it, so their x-axes line up
   encoding: {
     x: {
       field: "avg_score", type: "quantitative", title: "Average score (lower is better)",
@@ -280,13 +280,17 @@ function Legend({ colors }) {
   );
 }
 
+// Cards in a row stretch to the same height; the chart sits at the bottom of each
+// card, so charts of the same height in a row have their x-axes on one line even
+// when the subtitles above them run to different lengths or one has a legend.
 function ChartCard({ title, note, legend, wide, children }) {
+  const style = { ...card, display: "flex", flexDirection: "column", ...(wide ? { gridColumn: "1 / -1" } : {}) };
   return (
-    <section style={wide ? { ...card, gridColumn: "1 / -1" } : card}>
+    <section style={style}>
       <h2 style={{ margin: note ? "0 0 2px" : "0 0 8px", fontSize: 15 }}>{title}</h2>
       {note ? <p style={{ ...muted, margin: "0 0 8px" }}>{note}</p> : null}
       {legend ? <Legend colors={legend} /> : null}
-      {children}
+      <div style={{ marginTop: "auto" }}>{children}</div>
     </section>
   );
 }
@@ -342,9 +346,12 @@ export default function Dashboard({ dashboard, givens }) {
   // the last 24 complete months; with a range picked, every month in it.
   const inPeriod = !!(givens && givens.PERIOD);
   const monthQuery = inPeriod ? "by_month_in_period" : "by_month";
-  const monthNote = inPeriod
-    ? "Each month in the selected Inspection Date range. The current month is left out until it ends."
-    : "Last 24 complete months. Pick an Inspection Date range to see other months.";
+  // One-sentence subtitles: what each chart shows, and the catch.
+  const months = inPeriod
+    ? "each complete month in the selected Inspection Date range"
+    : "the last 24 complete months (pick an Inspection Date range to see others)";
+  const inspectionsNote = `How many inspections the Health Department carried out in ${months}; restaurants that have since closed for good drop out of the data, so older months look lower than they were.`;
+  const scoreNote = `The average inspection score in ${months}, where lower is cleaner and 13 or less earns an A.`;
   return (
     <div style={{ padding: "16px 24px", display: "flex", flexDirection: "column", gap: 16 }}>
       <div>
@@ -356,13 +363,17 @@ export default function Dashboard({ dashboard, givens }) {
       <Controls />
       <Kpis givens={givens} />
       <div style={grid}>
-        <ChartCard title="Inspections per Month" note={monthNote}>
+        <ChartCard title="Inspections per Month" note={inspectionsNote}>
           <HoverChart spec={inspectionsByMonth} query={monthQuery} givens={givens} />
         </ChartCard>
-        <ChartCard title="Average Score per Month (Lower Is Better)" note={monthNote}>
+        <ChartCard title="Average Score per Month (Lower Is Better)" note={scoreNote}>
           <HoverChart spec={scoreByMonth} query={monthQuery} givens={givens} />
         </ChartCard>
-        <ChartCard title="Letter Grades Given" legend={GRADE_COLORS}>
+        <ChartCard
+          title="Letter Grades Given"
+          note="How many graded inspections ended in an A, B or C; most inspections don't produce a letter grade, so only these three are counted."
+          legend={GRADE_COLORS}
+        >
           <HoverChart spec={gradesChart} query="grades" givens={givens} />
         </ChartCard>
       </div>
@@ -375,7 +386,10 @@ export default function Dashboard({ dashboard, givens }) {
         >
           <HoverChart spec={boroughScatter} query="by_borough" givens={givens} />
         </ChartCard>
-        <ChartCard title="Cuisines with the Worst Average Score (200+ Inspections)">
+        <ChartCard
+          title="Cuisines with the Worst Average Score (200+ Inspections)"
+          note="The 15 cuisines whose restaurants score worst on average, counting only cuisines with at least 200 inspections so a few bad inspections can't put a small group on the list."
+        >
           <HoverChart spec={worstCuisines} query="worst_cuisines" givens={givens} />
         </ChartCard>
       </div>

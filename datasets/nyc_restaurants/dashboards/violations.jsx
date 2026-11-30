@@ -100,8 +100,10 @@ function HoverChart(props) {
 const SEVERITY_COLORS = { Critical: "#9b1b30", "Not critical": "#0b6e4f" };
 // One color per pest, the same in both pest charts (chosen to stay clear of the
 // red and green used for severity).
-// Jewel tones: amethyst, sapphire, tiger's eye, topaz.
-const PEST_COLORS = { Mice: "#6a1b9a", Rats: "#1f4fa3", Roaches: "#7b4a12", Flies: "#c48a00" };
+// Amethyst, jade, crimson, rose: none matches the day-of-week chart's sapphire, and
+// the green and red are lighter/brighter than the emerald and ruby used for severity.
+// Listed (and drawn) from most to least often found, so legends and bars match.
+const PEST_COLORS = { Mice: "#6a1b9a", Flies: "#2a9d8f", Roaches: "#c0392b", Rats: "#e07aa5" };
 const NEUTRAL = "#2e4a8b"; // deep sapphire // charts with no category
 
 const colorScale = (map) => ({ domain: Object.keys(map), range: Object.values(map) });
@@ -122,40 +124,62 @@ const base = {
   },
 };
 
+// The pest queries return one column per pest (mice, flies, roaches, rats); this
+// folds them into one row per pest with a readable name.
+const foldPests = [
+  { fold: ["mice", "flies", "roaches", "rats"], as: ["pest_key", "share"] },
+  {
+    calculate: "datum.pest_key === 'mice' ? 'Mice' : datum.pest_key === 'flies' ? 'Flies' : datum.pest_key === 'roaches' ? 'Roaches' : 'Rats'",
+    as: "pest",
+  },
+];
+
+// Critical and not-critical violations PER INSPECTION each month (raw counts just
+// followed the number of inspections).
 const severityByMonth = pointTips({
   ...base,
-  // month_start arrives as "2025-01-01 00:00:00"; read the date part as a UTC date.
-  transform: [{ calculate: "toDate(slice(datum.month_start, 0, 10))", as: "month" }],
+  transform: [
+    // month_start arrives as "2025-01-01 00:00:00"; read the date part as a UTC date.
+    { calculate: "toDate(slice(datum.month_start, 0, 10))", as: "month" },
+    { fold: ["critical_per_inspection", "not_critical_per_inspection"], as: ["severity_key", "per_inspection"] },
+    { calculate: "datum.severity_key === 'critical_per_inspection' ? 'Critical' : 'Not critical'", as: "severity" },
+  ],
   mark: { type: "line", point: true, tooltip: true },
   encoding: {
     x: {
       field: "month", type: "temporal", title: null,
-      scale: { type: "utc" }, axis: { format: "%b %Y", labelAngle: -40, tickCount: 8 },
+      scale: { type: "utc" }, axis: { format: "%b %Y", labelAngle: 0, tickCount: 6, labelOverlap: true },
     },
-    y: { field: "violation_count", type: "quantitative", title: "Violations", scale: { zero: false } },
+    y: { field: "per_inspection", type: "quantitative", title: "Violations per inspection", scale: { zero: true } },
     color: { field: "severity", type: "nominal", scale: colorScale(SEVERITY_COLORS) },
     tooltip: [
       { field: "month", type: "temporal", title: "Month", format: "%B %Y", scale: { type: "utc" } },
       { field: "severity", title: "Severity" },
-      { field: "violation_count", title: "Violations", format: "," },
+      { field: "per_inspection", title: "Per inspection", format: ".2f" },
+      { field: "inspections", title: "Inspections", format: "," },
     ],
   },
 });
 
+// Share of inspections finding each pest. No legend: the bars are labeled.
 const pestTypes = {
   ...base,
+  transform: foldPests,
   mark: { type: "bar", tooltip: true, cornerRadiusEnd: 3 },
   encoding: {
-    x: { field: "pest_type", type: "nominal", title: null, sort: "-y", axis: { labelAngle: 0 } },
-    y: { field: "pest_violation_count", type: "quantitative", title: "Violations" },
-    color: { field: "pest_type", type: "nominal", scale: colorScale(PEST_COLORS) },
+    x: { field: "pest", type: "nominal", title: null, sort: PEST_ORDER, axis: { labelAngle: 0 } },
+    y: { field: "share", type: "quantitative", title: "Inspections finding it", axis: { format: ".0%" } },
+    color: { field: "pest", type: "nominal", scale: colorScale(PEST_COLORS) },
     tooltip: [
-      { field: "pest_type", title: "Pest" },
-      { field: "pest_violation_count", title: "Violations", format: "," },
+      { field: "pest", title: "Pest" },
+      { field: "share", title: "Inspections finding it", format: ".1%" },
+      { field: "inspections", title: "Inspections", format: "," },
     ],
   },
 };
 
+// Violations PER INSPECTION by day of the week (raw counts mostly showed when
+// inspectors work).
 const byWeekday = {
   ...base,
   mark: { type: "bar", color: NEUTRAL, tooltip: true, cornerRadiusEnd: 3 },
@@ -164,28 +188,33 @@ const byWeekday = {
       field: "weekday", type: "nominal", title: null, axis: { labelAngle: 0 },
       sort: { field: "weekday_sort", order: "ascending" },
     },
-    y: { field: "violation_count", type: "quantitative", title: "Violations" },
+    y: { field: "violations_per_inspection", type: "quantitative", title: "Violations per inspection" },
     tooltip: [
       { field: "weekday", title: "Day" },
-      { field: "violation_count", title: "Violations", format: "," },
+      { field: "violations_per_inspection", title: "Violations per inspection", format: ".2f" },
+      { field: "critical_per_inspection", title: "Critical per inspection", format: ".2f" },
+      { field: "inspections", title: "Inspections", format: "," },
     ],
   },
 };
 
+// Share of inspections finding each pest, per borough, as grouped bars (one bar per
+// pest, side by side) so every pest can be compared across boroughs.
 const pestsByBorough = {
   ...base,
-  // stack the pests in the same order as the legend: Mice, Rats, Roaches, Flies
-  transform: [{ calculate: `indexof(${JSON.stringify(PEST_ORDER)}, datum.pest_type)`, as: "pest_order" }],
-  mark: { type: "bar", tooltip: true },
+  transform: foldPests,
+  mark: { type: "bar", tooltip: true, cornerRadiusEnd: 2 },
   encoding: {
     x: { field: "borough", type: "nominal", title: null, axis: { labelAngle: 0 } },
-    y: { field: "pest_violation_count", type: "quantitative", title: "Violations", stack: "zero" },
-    color: { field: "pest_type", type: "nominal", scale: colorScale(PEST_COLORS) },
-    order: { field: "pest_order", type: "quantitative" },
+    xOffset: { field: "pest", type: "nominal", sort: PEST_ORDER },
+    y: { field: "share", type: "quantitative", title: "Inspections finding it", axis: { format: ".0%" } },
+    color: { field: "pest", type: "nominal", scale: colorScale(PEST_COLORS) },
     tooltip: [
       { field: "borough", title: "Borough" },
-      { field: "pest_type", title: "Pest" },
-      { field: "pest_violation_count", title: "Violations", format: "," },
+      { field: "pest", title: "Pest" },
+      { field: "share", title: "Inspections finding it", format: ".1%" },
+      { field: "any_pest", title: "Any pest in this borough", format: ".1%" },
+      { field: "inspections", title: "Inspections", format: "," },
     ],
   },
 };
@@ -235,13 +264,16 @@ function Legend({ colors }) {
   );
 }
 
+// Cards in a row stretch to the same height; the chart sits at the bottom of each
+// card, so paired charts (same height) have their x-axes on the same line even when
+// one card has a longer subtitle or a legend.
 function ChartCard({ title, note, legend, children }) {
   return (
-    <section style={card}>
+    <section style={{ ...card, display: "flex", flexDirection: "column" }}>
       <h2 style={{ margin: note ? "0 0 2px" : "0 0 8px", fontSize: 15 }}>{title}</h2>
       {note ? <p style={{ ...muted, margin: "0 0 8px" }}>{note}</p> : null}
       {legend ? <Legend colors={legend} /> : null}
-      {children}
+      <div style={{ marginTop: "auto" }}>{children}</div>
     </section>
   );
 }
@@ -261,7 +293,11 @@ function TopViolations({ givens }) {
   const th = { textAlign: "left", padding: "8px 6px", fontWeight: 600, borderBottom: "1px solid var(--dash-border)", whiteSpace: "nowrap" };
   const td = { padding: "7px 6px", borderBottom: "1px solid var(--dash-border)", verticalAlign: "top" };
   return (
-    <ChartCard title="Most Common Violations" legend={SEVERITY_COLORS}>
+    <ChartCard
+      title="Most Common Violations"
+      note={"The violations cited most often; note that “conditions conducive to pests” is classed as not critical, yet across the full dataset it was cited at about 80% of closures, more than any other violation."}
+      legend={SEVERITY_COLORS}
+    >
       {loading && !rows ? <p style={muted}>Loading…</p> : null}
       <div style={{ maxHeight: 420, overflowY: "auto" }}>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
@@ -292,9 +328,11 @@ export default function Dashboard({ dashboard, givens }) {
   // The monthly chart follows the Inspection Date filter: with no date picked it shows
   // the last 24 complete months; with a range picked, every month in it.
   const inPeriod = !!(givens && givens.PERIOD);
-  const monthNote = inPeriod
-    ? "Each month in the selected Inspection Date range. The current month is left out until it ends."
-    : "Last 24 complete months. Pick an Inspection Date range to see other months.";
+  const months = inPeriod
+    ? "each complete month in the selected Inspection Date range"
+    : "the last 24 complete months (pick an Inspection Date range to see others)";
+  // One-sentence subtitles: what each chart shows, and the catch.
+  const severityNote = `Critical and not-critical violations found per inspection in ${months}, so the lines show whether inspections are finding more problems, not just whether there were more inspections.`;
   return (
     <div style={{ padding: "16px 24px", display: "flex", flexDirection: "column", gap: 16 }}>
       <div>
@@ -306,17 +344,31 @@ export default function Dashboard({ dashboard, givens }) {
       <Controls />
       <Kpis givens={givens} />
       <TopViolations givens={givens} />
+      {/* Two rows of paired charts: violations over time and by weekday, then the two
+          pest charts. Each row is its own grid, so pairs stay together at any width. */}
       <div style={grid}>
-        <ChartCard title="Critical vs. Not Critical Violations per Month" note={monthNote} legend={SEVERITY_COLORS}>
+        <ChartCard title="Critical vs. Not Critical Violations per Inspection, by Month" note={severityNote} legend={SEVERITY_COLORS}>
           <HoverChart spec={severityByMonth} query={inPeriod ? "severity_by_month_in_period" : "severity_by_month"} givens={givens} />
         </ChartCard>
-        <ChartCard title="Pest Evidence Found, by Pest" legend={PEST_COLORS}>
-          <HoverChart spec={pestTypes} query="pest_types" givens={givens} />
-        </ChartCard>
-        <ChartCard title="Violations by Day of the Week">
+        <ChartCard
+          title="Violations per Inspection, by Day of the Week"
+          note="The average number of violations found per inspection on each day; weekend inspections are rare, so those two bars rest on far fewer inspections."
+        >
           <HoverChart spec={byWeekday} query="by_weekday" givens={givens} />
         </ChartCard>
-        <ChartCard title="Pest Evidence by Borough" legend={PEST_COLORS}>
+      </div>
+      <div style={grid}>
+        <ChartCard
+          title="Inspections Finding Each Pest"
+          note="The share of inspections that found evidence of each pest; one inspection can find several."
+        >
+          <HoverChart spec={pestTypes} query="pest_types" givens={givens} />
+        </ChartCard>
+        <ChartCard
+          title="Inspections Finding Each Pest, by Borough"
+          note="The same shares per borough, so boroughs compare fairly regardless of how many restaurants they have (counts made Manhattan look worst only because it has the most)."
+          legend={PEST_COLORS}
+        >
           <HoverChart spec={pestsByBorough} query="pests_by_borough" givens={givens} />
         </ChartCard>
       </div>
