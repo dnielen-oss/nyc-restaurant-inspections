@@ -15,7 +15,7 @@ source: restaurant_rows is inspections_table include {
   internal:
     boro, cuisine_description, action, inspection_type, grade, grade_date, critical_flag,
     violation_code, violation_description, dba, building, street, zipcode, phone,
-    community_board, council_district, census_tract, bin, bbl, nta, score
+    community_board, council_district, census_tract, bin, bbl, nta, score, starts_closure
 } extend {
   // The newest inspection date in the file: tells charts which month is still incomplete.
   join_one: as_of is inspections_table -> {
@@ -93,8 +93,10 @@ source: restaurant_rows is inspections_table include {
       pick 'Re-closed by DOHMH' when action ~ 'Establishment re-closed%'
       pick 'Re-opened by DOHMH' when action ~ 'Establishment re-opened%'
       else 'Not yet inspected'
-    #" True when the Health Department closed (or re-closed) the restaurant at this inspection.
-    is_closure is action ~ 'Establishment Closed%' or action ~ 'Establishment re-closed%'
+    #" True when this inspection STARTED a closure: the Health Department closed a restaurant that was open. Use this to count closures.
+    is_closure is starts_closure
+    #" True when the restaurant was closed at this inspection, including failed reopening inspections ("re-closed") during an ongoing closure. Do not count closures with this.
+    is_closed_at_inspection is action ~ 'Establishment Closed%' or action ~ 'Establishment re-closed%'
 
     #" Inspection score: points for violations, so LOWER IS BETTER. 0-13 earns an A, 14-27 a B, 28+ a C.
     inspection_score is score
@@ -122,6 +124,17 @@ source: restaurant_rows is inspections_table include {
     violation is regexp_extract(violation_description, r'^[^.;]*')
     #" Full official violation description.
     violation_detail is violation_description
+    #" Kind of violation: Pests, Food temperature, Staff hygiene, Cleaning & sanitizing, Food handling & sources, Plumbing & facilities, Signs & paperwork, or Other. Null for rows without a violation.
+    violation_group is
+      pick 'Pests' when lower(violation_description) ~ r'mice|rats|roach|flies|vermin|harborage|conducive to rodents|pesticide|pest management'
+      pick 'Food temperature' when lower(violation_description) ~ r'°f|º f|ºf|temperature|thermometer|thermocouple|hot holding|cold storage|cold holding|cooled|thawing'
+      pick 'Staff hygiene' when lower(violation_description) ~ r'personal cleanliness|food protection certificate (\(fpc\) )?not held|bare hand|tobacco'
+      pick 'Cleaning & sanitizing' when lower(violation_description) ~ r'sanitiz|washed|wiping cloth|dishwashing'
+      pick 'Food handling & sources' when lower(violation_description) ~ r'contaminat|adulterated|not protected|unapproved|unknown source|canned|misbranded|shellfish|haccp|refillable|cooked to'
+      pick 'Plumbing & facilities' when lower(violation_description) ~ r'back-flow|siphonage|plumbing|sewage|toilet|hand washing facility|ventilation|lighting|surface|construct|garbage|single service|equipment'
+      pick 'Signs & paperwork' when lower(violation_description) ~ r'sign|poster|post|label|notice|straw|calori|nutrition|letter grade|allergen|not available for inspection'
+      pick 'Other' when violation_description is not null
+      else null
     #" True when the violation is evidence of mice, rats, roaches or flies (not just conditions that attract them).
     is_pest_evidence is lower(violation_description) ~ r'evidence of (mice|rats|roaches|flying insects)|live (mice|rats|roaches)|filth flies'
     #" Which pest a pest-evidence violation is about: Mice, Rats, Roaches or Flies. Null for other violations.
@@ -142,7 +155,7 @@ source: restaurant_rows is inspections_table include {
         inspection_key, camis, restaurant_name, address, zip_code, borough, cuisine,
         community_district, latitude, longitude,
         inspection_date, inspection_month, inspection_year, inspection_weekday, is_complete_month, is_last_24_months,
-        program, inspection_stage, result, is_closure, inspection_score, score_band, grade_name
+        program, inspection_stage, result, is_closure, is_closed_at_inspection, inspection_score, score_band, grade_name
       aggregate:
         violations_cited is count() { where: violation_detail is not null }
         critical_violations is count() { where: severity = 'Critical' }
@@ -199,10 +212,10 @@ source: inspections is (restaurant_rows -> one_row_per_inspection) include {
     # percent
     #" Share of letter-graded inspections (A, B or C) that got an A. Ungraded and pending inspections are left out.
     grade_a_share is count() { where: grade_name = 'A' } / nullif(count() { where: grade_name = 'A' | 'B' | 'C' }, 0)
-    #" Number of inspections where the Health Department closed (or re-closed) the restaurant.
+    #" Number of closures: times the Health Department closed a restaurant that was open. A closure with several failed reopening inspections ("re-closed") counts once.
     closure_count is count() { where: is_closure }
     # percent
-    #" Share of inspections that ended in a closure.
+    #" Closures as a share of inspections.
     closure_rate is closure_count / inspection_count
     # percent
     #" Share of inspections with evidence of mice, rats, roaches or flies.

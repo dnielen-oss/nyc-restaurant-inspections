@@ -53,8 +53,48 @@ COPY (
       nullif(trim("BBL"), '')                                AS bbl,
       nullif(trim("NTA"), '')                                AS nta
     FROM raw
+  ),
+  -- ── starts_closure: does this inspection START a closure? ──────────────────
+  -- A closure lasts from "Establishment Closed" until "re-opened". While it lasts,
+  -- each failed reopening inspection is recorded again as "re-closed" (or sometimes
+  -- as "Closed" again), and one visit can appear twice (a cycle inspection plus an
+  -- administrative one, both "Closed"). Counting those rows would count one closure
+  -- several times. So an inspection starts a closure only if it closes the restaurant
+  -- AND the restaurant's previous closed/re-closed/re-opened event was a re-opening
+  -- (or there was none). Checked by hand on Gyro Express (CAMIS 50098804): 7 closure
+  -- rows, 2 real closures (Jan 2024 and Apr 2026).
+  inspections AS (
+    SELECT camis, inspection_date, inspection_type, count(*) AS n_rows,
+      CASE WHEN any_value(action) LIKE 'Establishment Closed%'   THEN 'closed'
+           WHEN any_value(action) LIKE 'Establishment re-closed%' THEN 'closed'
+           WHEN any_value(action) LIKE 'Establishment re-opened%' THEN 'reopened'
+      END AS event
+    FROM typed
+    WHERE inspection_date IS NOT NULL
+    GROUP BY camis, inspection_date, inspection_type
+  ),
+  events AS (
+    SELECT *, lag(event) OVER (
+        PARTITION BY camis
+        -- same day: closures before re-openings; the inspection with the most
+        -- violation rows (the real visit, not the paperwork record) comes first
+        ORDER BY inspection_date, event = 'reopened', n_rows DESC, inspection_type
+      ) AS previous_event
+    FROM inspections
+    WHERE event IS NOT NULL
+  ),
+  starts AS (
+    SELECT camis, inspection_date, inspection_type
+    FROM events
+    WHERE event = 'closed' AND (previous_event IS NULL OR previous_event = 'reopened')
   )
-  SELECT * FROM typed
+  SELECT typed.*,
+    (starts.camis IS NOT NULL) AS starts_closure
+  FROM typed
+  LEFT JOIN starts
+    ON  starts.camis = typed.camis
+    AND starts.inspection_date = typed.inspection_date
+    AND starts.inspection_type IS NOT DISTINCT FROM typed.inspection_type
   -- Sort on every column so the same data always produces a byte-identical file.
   ORDER BY ALL
 ) TO 'data/nyc_restaurant_inspections.parquet'

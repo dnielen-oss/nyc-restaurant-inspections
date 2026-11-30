@@ -13,8 +13,8 @@ import path from "node:path";
 // Tab order and labels. `page` is the dashboard's file name (dashboards/<page>.malloy).
 const TABS = [
   { page: "overview", label: "Overview" },
-  { page: "violations", label: "What Inspectors Find" },
-  { page: "closures_map", label: "Where Restaurants Get Closed" },
+  { page: "closures_map", label: "Closures" },
+  { page: "violations", label: "Violations & Pests" },
 ];
 
 const CSS = `<style id="dash-tabs-css">

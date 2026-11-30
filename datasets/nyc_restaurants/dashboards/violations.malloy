@@ -20,7 +20,7 @@ source: filtered_violations is violations extend {
 }
 
 #" What do inspectors find? The most common violations, how many are critical, and when they're cited.
-# artifact { title="What Inspectors Find" }
+# artifact { title="Violations & Pests" }
 query: violations_page is filtered_violations -> {
   aggregate:
     violation_count
@@ -41,9 +41,20 @@ query: top_violations is filtered_violations -> {
   limit: 15
 }
 
-// Critical and not-critical violations per month, last 24 complete months.
+// Critical and not-critical violations per month. violations.jsx picks one:
+// severity_by_month (no Inspection Date picked: last 24 complete months) or
+// severity_by_month_in_period (a date range picked: every month in it).
 query: severity_by_month is filtered_violations -> {
   where: is_complete_month and is_last_24_months and severity != 'No violation'
+  group_by:
+    month_start is inspection_month::string
+    severity
+  aggregate: violation_count
+  order_by: month_start
+}
+
+query: severity_by_month_in_period is filtered_violations -> {
+  where: is_complete_month and severity != 'No violation'
   group_by:
     month_start is inspection_month::string
     severity

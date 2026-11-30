@@ -4,8 +4,20 @@
 import "../restaurants.malloy"
 import "../givens.malloy"
 
-// Every query on this page reads this source, so the map follows every filter.
+// Every query on this page reads one of these two sources, so every chart follows
+// every filter. map_violations is the same filters at violation grain, for the
+// "why restaurants get closed" chart.
 source: map_inspections is inspections extend {
+  where:
+    borough ~ $BOROUGH,
+    cuisine ~ $CUISINE,
+    program ~ $PROGRAM,
+    grade_name ~ $GRADE,
+    inspection_date ~ $PERIOD,
+    inspection_score ~ $SCORE
+}
+
+source: map_violations is violations extend {
   where:
     borough ~ $BOROUGH,
     cuisine ~ $CUISINE,
@@ -20,8 +32,8 @@ source: map_inspections is inspections extend {
 // same distance at NYC's latitude). One row per square that had any inspection, so
 // squares with no closures still draw the outline of the city. About 620 rows,
 // well under the static site's 5,000-row limit.
-#" Where restaurants get closed: a heatmap of Health Department closures across NYC.
-# artifact { title="Where Restaurants Get Closed" }
+#" Where, when and why the Health Department closes NYC restaurants, and which ones are closed repeatedly.
+# artifact { title="Restaurant Closures" }
 query: closures_map is map_inspections -> {
   where: latitude is not null and longitude is not null
   group_by:
@@ -46,13 +58,95 @@ query: closures_summary is map_inspections -> {
     unmapped is closure_count { where: latitude is null or longitude is null }
 }
 
-// The ZIP codes with the most closures, listed beside the map.
+// The ZIP codes with the most closures, listed beside the map, with each ZIP code's
+// closure rate (closures / all its inspections). Grouped over ALL inspections, not
+// just closures, so the rate has the right denominator.
 query: closures_by_zip is map_inspections -> {
-  where: is_closure and zip_code is not null
+  where: zip_code is not null
   group_by:
     zip_code
     borough
-  aggregate: closures is closure_count
+  aggregate:
+    closures is closure_count
+    inspections is inspection_count
+    closure_rate
+  having: closure_count > 0
   order_by: closures desc
   limit: 10
+}
+
+// The same table sorted by closure rate instead, for ZIP codes with 200+ inspections
+// (so a few inspections can't produce a misleadingly high rate).
+query: closures_by_zip_rate is map_inspections -> {
+  where: zip_code is not null
+  group_by:
+    zip_code
+    borough
+  aggregate:
+    closures is closure_count
+    inspections is inspection_count
+    closure_rate
+  having: closure_count > 0 and inspection_count >= 200
+  order_by: closure_rate desc
+  limit: 10
+}
+
+// Repeat closures: restaurants closed more than once (closures and re-closures both
+// count). One row per restaurant permit (camis), with its name, borough and cuisine;
+// the 50 with the most closures, most recent first among ties.
+query: repeat_closures is map_inspections -> {
+  where: is_closure
+  group_by: camis
+  aggregate:
+    restaurant is max(restaurant_name)
+    restaurant_borough is max(borough)
+    restaurant_cuisine is max(cuisine)
+    closures is closure_count
+    last_closed is max(inspection_date)::string
+  having: closure_count > 1
+  order_by: closures desc, last_closed desc
+  limit: 50
+}
+
+// How many restaurants were closed more than once, for the table's note.
+query: repeat_closures_count is map_inspections -> {
+  where: is_closure
+  group_by: camis
+  aggregate: closures is closure_count
+} -> {
+  aggregate: restaurants is count() { where: closures > 1 }
+}
+
+// Closures per month, with the closure rate for the tooltip. closures_map.jsx picks
+// one: closures_by_month (no Inspection Date picked: last 24 complete months) or
+// closures_by_month_in_period (a date range picked: every month in it).
+query: closures_by_month is map_inspections -> {
+  where: is_complete_month and is_last_24_months
+  group_by: month_start is inspection_month::string
+  aggregate:
+    closures is closure_count
+    closure_rate
+  order_by: month_start
+}
+
+query: closures_by_month_in_period is map_inspections -> {
+  where: is_complete_month
+  group_by: month_start is inspection_month::string
+  aggregate:
+    closures is closure_count
+    closure_rate
+  order_by: month_start
+}
+
+// Why restaurants get closed: for each kind of violation (violation_group), the
+// share of closures that cited at least one violation of that kind, at the
+// inspection that started the closure. Counts closure INSPECTIONS (a closure cites
+// several violations, often of several kinds), so the shares add up to over 100%.
+query: closure_reasons is map_violations -> {
+  where: is_closure and violation_group is not null
+  group_by: violation_group
+  aggregate:
+    closures_citing is inspection_count
+    share_of_closures is inspection_count / all(inspection_count)
+  order_by: closures_citing desc
 }

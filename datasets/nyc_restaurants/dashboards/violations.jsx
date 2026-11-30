@@ -1,5 +1,95 @@
-import React from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Controls, VegaChart, useQuery } from "@malloyyo/dashboard";
+
+// Line charts: draw the line WITHOUT hover values and the points WITH them. A line is
+// one shape, so hovering it would always show the first month; points show their own.
+function pointTips(spec) {
+  const { mark, encoding, ...rest } = spec;
+  const { tooltip, ...shared } = encoding;
+  const color = mark.color ? { color: mark.color } : {};
+  return {
+    ...rest,
+    encoding: shared,
+    layer: [
+      { mark: { type: "line", ...color } },
+      { mark: { type: "point", filled: true, size: 70, opacity: 1, ...color }, encoding: { tooltip } },
+    ],
+  };
+}
+
+// ── Instant hover values ───────────────────────────────────────────────────────
+// <VegaChart> shows a chart's tooltip only as the browser's native `title` tooltip,
+// which appears after a delay (if at all) as small plain text. HoverChart wraps a
+// chart, catches that title text the moment Vega sets it, removes it (so the slow
+// native tooltip never appears), and shows the same values right away in a box
+// beside the mouse.
+function HoverChart(props) {
+  const ref = useRef(null);
+  const [tip, setTip] = useState(null); // array of "Label: value" lines, or null
+  const [pos, setPos] = useState({ x: 0, y: 0, w: 0 });
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const observer = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        const value = m.target.getAttribute("title");
+        if (value === null) continue; // our own removal below
+        setTip(value === "" ? null : value.split("\n"));
+        m.target.removeAttribute("title");
+      }
+    });
+    observer.observe(el, { subtree: true, attributes: true, attributeFilter: ["title"] });
+    return () => observer.disconnect();
+  }, []);
+
+  // Keep the chart element stable, so moving the mouse doesn't re-render (or re-query) it.
+  const chart = useMemo(
+    () => <VegaChart spec={props.spec} query={props.query} givens={props.givens} />,
+    [props.spec, props.query, props.givens],
+  );
+
+  const onMove = (e) => {
+    const r = ref.current.getBoundingClientRect();
+    setPos({ x: e.clientX - r.left, y: e.clientY - r.top, w: r.width });
+  };
+  // Flip to the left of the mouse near the right edge, so the box stays inside the card.
+  const flip = pos.x > pos.w - 230;
+
+  return (
+    <div ref={ref} style={{ position: "relative" }} onMouseMove={onMove} onMouseLeave={() => setTip(null)}>
+      {chart}
+      {tip ? (
+        <div style={{
+          position: "absolute",
+          top: pos.y + 14,
+          left: flip ? undefined : pos.x + 14,
+          right: flip ? pos.w - pos.x + 14 : undefined,
+          maxWidth: 320,
+          padding: "8px 10px",
+          background: "rgba(17, 24, 39, 0.94)",
+          color: "#fff",
+          borderRadius: 6,
+          fontSize: 12,
+          lineHeight: 1.45,
+          boxShadow: "0 6px 18px rgba(0,0,0,.25)",
+          pointerEvents: "none",
+          zIndex: 10,
+        }}>
+          {tip.map((line, i) => {
+            const k = line.indexOf(": ");
+            return k < 0 ? <div key={i}>{line}</div> : (
+              <div key={i}>
+                <span style={{ color: "#cbd5e1" }}>{line.slice(0, k)}:</span>{" "}
+                <strong>{line.slice(k + 2)}</strong>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 // Layout for violations.malloy. Drawn here (not with the built-in chart tags) so that
 // severity and pest types have FIXED colors: the built-in charts give the first
@@ -32,7 +122,7 @@ const base = {
   },
 };
 
-const severityByMonth = {
+const severityByMonth = pointTips({
   ...base,
   // month_start arrives as "2025-01-01 00:00:00"; read the date part as a UTC date.
   transform: [{ calculate: "toDate(slice(datum.month_start, 0, 10))", as: "month" }],
@@ -50,7 +140,7 @@ const severityByMonth = {
       { field: "violation_count", title: "Violations", format: "," },
     ],
   },
-};
+});
 
 const pestTypes = {
   ...base,
@@ -145,10 +235,11 @@ function Legend({ colors }) {
   );
 }
 
-function ChartCard({ title, legend, children }) {
+function ChartCard({ title, note, legend, children }) {
   return (
     <section style={card}>
-      <h2 style={{ margin: "0 0 8px", fontSize: 15 }}>{title}</h2>
+      <h2 style={{ margin: note ? "0 0 2px" : "0 0 8px", fontSize: 15 }}>{title}</h2>
+      {note ? <p style={{ ...muted, margin: "0 0 8px" }}>{note}</p> : null}
       {legend ? <Legend colors={legend} /> : null}
       {children}
     </section>
@@ -198,6 +289,12 @@ function TopViolations({ givens }) {
 
 export default function Dashboard({ dashboard, givens }) {
   const grid = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))", gap: 16 };
+  // The monthly chart follows the Inspection Date filter: with no date picked it shows
+  // the last 24 complete months; with a range picked, every month in it.
+  const inPeriod = !!(givens && givens.PERIOD);
+  const monthNote = inPeriod
+    ? "Each month in the selected Inspection Date range. The current month is left out until it ends."
+    : "Last 24 complete months. Pick an Inspection Date range to see other months.";
   return (
     <div style={{ padding: "16px 24px", display: "flex", flexDirection: "column", gap: 16 }}>
       <div>
@@ -210,17 +307,17 @@ export default function Dashboard({ dashboard, givens }) {
       <Kpis givens={givens} />
       <TopViolations givens={givens} />
       <div style={grid}>
-        <ChartCard title="Critical vs. Not Critical Violations per Month (Last 24 Complete Months)" legend={SEVERITY_COLORS}>
-          <VegaChart spec={severityByMonth} query="severity_by_month" givens={givens} />
+        <ChartCard title="Critical vs. Not Critical Violations per Month" note={monthNote} legend={SEVERITY_COLORS}>
+          <HoverChart spec={severityByMonth} query={inPeriod ? "severity_by_month_in_period" : "severity_by_month"} givens={givens} />
         </ChartCard>
         <ChartCard title="Pest Evidence Found, by Pest" legend={PEST_COLORS}>
-          <VegaChart spec={pestTypes} query="pest_types" givens={givens} />
+          <HoverChart spec={pestTypes} query="pest_types" givens={givens} />
         </ChartCard>
         <ChartCard title="Violations by Day of the Week">
-          <VegaChart spec={byWeekday} query="by_weekday" givens={givens} />
+          <HoverChart spec={byWeekday} query="by_weekday" givens={givens} />
         </ChartCard>
         <ChartCard title="Pest Evidence by Borough" legend={PEST_COLORS}>
-          <VegaChart spec={pestsByBorough} query="pests_by_borough" givens={givens} />
+          <HoverChart spec={pestsByBorough} query="pests_by_borough" givens={givens} />
         </ChartCard>
       </div>
     </div>

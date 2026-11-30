@@ -1,5 +1,95 @@
-import React, { useState } from "react";
-import { Controls, useQuery } from "@malloyyo/dashboard";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Controls, VegaChart, useQuery } from "@malloyyo/dashboard";
+
+// Line charts: draw the line WITHOUT hover values and the points WITH them. A line is
+// one shape, so hovering it would always show the first month; points show their own.
+function pointTips(spec) {
+  const { mark, encoding, ...rest } = spec;
+  const { tooltip, ...shared } = encoding;
+  const color = mark.color ? { color: mark.color } : {};
+  return {
+    ...rest,
+    encoding: shared,
+    layer: [
+      { mark: { type: "line", ...color } },
+      { mark: { type: "point", filled: true, size: 70, opacity: 1, ...color }, encoding: { tooltip } },
+    ],
+  };
+}
+
+// ── Instant hover values ───────────────────────────────────────────────────────
+// <VegaChart> shows a chart's tooltip only as the browser's native `title` tooltip,
+// which appears after a delay (if at all) as small plain text. HoverChart wraps a
+// chart, catches that title text the moment Vega sets it, removes it (so the slow
+// native tooltip never appears), and shows the same values right away in a box
+// beside the mouse.
+function HoverChart(props) {
+  const ref = useRef(null);
+  const [tip, setTip] = useState(null); // array of "Label: value" lines, or null
+  const [pos, setPos] = useState({ x: 0, y: 0, w: 0 });
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const observer = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        const value = m.target.getAttribute("title");
+        if (value === null) continue; // our own removal below
+        setTip(value === "" ? null : value.split("\n"));
+        m.target.removeAttribute("title");
+      }
+    });
+    observer.observe(el, { subtree: true, attributes: true, attributeFilter: ["title"] });
+    return () => observer.disconnect();
+  }, []);
+
+  // Keep the chart element stable, so moving the mouse doesn't re-render (or re-query) it.
+  const chart = useMemo(
+    () => <VegaChart spec={props.spec} query={props.query} givens={props.givens} />,
+    [props.spec, props.query, props.givens],
+  );
+
+  const onMove = (e) => {
+    const r = ref.current.getBoundingClientRect();
+    setPos({ x: e.clientX - r.left, y: e.clientY - r.top, w: r.width });
+  };
+  // Flip to the left of the mouse near the right edge, so the box stays inside the card.
+  const flip = pos.x > pos.w - 230;
+
+  return (
+    <div ref={ref} style={{ position: "relative" }} onMouseMove={onMove} onMouseLeave={() => setTip(null)}>
+      {chart}
+      {tip ? (
+        <div style={{
+          position: "absolute",
+          top: pos.y + 14,
+          left: flip ? undefined : pos.x + 14,
+          right: flip ? pos.w - pos.x + 14 : undefined,
+          maxWidth: 320,
+          padding: "8px 10px",
+          background: "rgba(17, 24, 39, 0.94)",
+          color: "#fff",
+          borderRadius: 6,
+          fontSize: 12,
+          lineHeight: 1.45,
+          boxShadow: "0 6px 18px rgba(0,0,0,.25)",
+          pointerEvents: "none",
+          zIndex: 10,
+        }}>
+          {tip.map((line, i) => {
+            const k = line.indexOf(": ");
+            return k < 0 ? <div key={i}>{line}</div> : (
+              <div key={i}>
+                <span style={{ color: "#cbd5e1" }}>{line.slice(0, k)}:</span>{" "}
+                <strong>{line.slice(k + 2)}</strong>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 // Layout for closures_map.malloy: the filters, headline numbers, the closures
 // heatmap with a details box, and the top ZIP codes. All queries read the same
@@ -31,6 +121,83 @@ function colorFor(closures, max) {
   const f = pos - i;
   const c = STOPS[i].map((v, k) => Math.round(v + (STOPS[i + 1][k] - v) * f));
   return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+
+// ── The two charts below the map ───────────────────────────────────────────────
+const CLOSURE_COLOR = "#9b1b30"; // ruby, the same red as "critical" on the other pages
+const chartBase = {
+  width: "container",
+  height: 260,
+  // resize: true makes Vega re-measure the axis labels when data arrives (<VegaChart>
+  // builds each chart before its query returns).
+  autosize: { type: "fit", contains: "padding", resize: true },
+  config: {
+    view: { stroke: null },
+    axis: { labelColor: "#4b5563", titleColor: "#4b5563", gridColor: "#e5e7eb", domainColor: "#d1d5db", tickColor: "#d1d5db" },
+  },
+};
+
+const closuresOverTime = pointTips({
+  ...chartBase,
+  // month_start arrives as "2025-01-01 00:00:00"; read the date part as a UTC date.
+  transform: [{ calculate: "toDate(slice(datum.month_start, 0, 10))", as: "month" }],
+  mark: { type: "line", point: { filled: true, color: CLOSURE_COLOR }, color: CLOSURE_COLOR, tooltip: true },
+  encoding: {
+    x: {
+      field: "month", type: "temporal", title: null,
+      scale: { type: "utc" }, axis: { format: "%b %Y", labelAngle: -40, tickCount: 8 },
+    },
+    y: { field: "closures", type: "quantitative", title: "Closures" },
+    tooltip: [
+      { field: "month", type: "temporal", title: "Month", format: "%B %Y", scale: { type: "utc" } },
+      { field: "closures", title: "Closures" },
+      { field: "closure_rate", title: "Share of inspections", format: ".2%" },
+    ],
+  },
+});
+
+// Kinds of violation (violation_group in the model) cited at closures. The most
+// common kind is drawn in ruby, the rest in a lighter tone, so the finding stands out.
+const closureReasons = {
+  ...chartBase,
+  height: 300,
+  transform: [
+    { joinaggregate: [{ op: "max", field: "share_of_closures", as: "top_share" }] },
+    { calculate: "datum.share_of_closures === datum.top_share", as: "is_top" },
+  ],
+  mark: { type: "bar", tooltip: true, cornerRadiusEnd: 3 },
+  encoding: {
+    y: { field: "violation_group", type: "nominal", title: null, sort: "-x", axis: { labelLimit: 220 } },
+    x: {
+      field: "share_of_closures", type: "quantitative", title: "Share of closures citing it",
+      axis: { format: ".0%" }, scale: { domain: [0, 1] },
+    },
+    color: {
+      field: "is_top", type: "nominal", legend: null,
+      scale: { domain: [true, false], range: [CLOSURE_COLOR, "#d9a9b2"] },
+    },
+    tooltip: [
+      { field: "violation_group", title: "Kind of violation" },
+      { field: "closures_citing", title: "Closures citing it", format: "," },
+      { field: "share_of_closures", title: "Share of closures", format: ".0%" },
+    ],
+  },
+};
+
+// The subtitle states the chart's finding from the data, so it stays true under any filter.
+function ClosureReasonsNote({ givens }) {
+  const { rows } = useQuery({ query: "closure_reasons", givens });
+  const top = rows && rows[0];
+  const base = "Kinds of violation cited at the inspection that closed the restaurant. Most closures cite several kinds, so the shares add up to more than 100%.";
+  if (!top) return <p style={{ ...muted, margin: "0 0 8px" }}>{base}</p>;
+  return (
+    <p style={{ ...muted, margin: "0 0 8px" }}>
+      <strong style={{ color: CLOSURE_COLOR }}>
+        {top.violation_group} come{top.violation_group === "Pests" ? "" : "s"} up most: cited at {Math.round(Number(top.share_of_closures) * 100)}% of closures.
+      </strong>{" "}
+      {base}
+    </p>
+  );
 }
 
 const card = {
@@ -92,7 +259,7 @@ function coords(r) {
 function Details({ cell, pinned, onUnpin }) {
   if (!cell) {
     return (
-      <div style={{ ...card, width: 260 }}>
+      <div style={card}>
         <h2 style={{ margin: "0 0 8px", fontSize: 15 }}>Square Details</h2>
         <p style={{ ...muted, margin: 0 }}>
           Hover over a square to see where it is and how many closures it had. Click a square to keep it shown.
@@ -108,7 +275,7 @@ function Details({ cell, pinned, onUnpin }) {
     </tr>
   );
   return (
-    <div style={{ ...card, width: 260 }}>
+    <div style={card}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
         <h2 style={{ margin: 0, fontSize: 15 }}>{cell.boroughs || "Unknown borough"}</h2>
         {pinned ? (
@@ -170,7 +337,7 @@ function ClosuresMap({ givens }) {
       <div style={card}>
         <h2 style={{ margin: "0 0 4px", fontSize: 15 }}>Closures Across the City</h2>
         <p style={{ ...muted, margin: "0 0 12px" }}>
-          Gray squares had inspections but no closures; darker red means more closures.
+          Each square is about 1 km across. Gray squares had inspections but no closures; darker red means more closures.
         </p>
         {error ? <p style={{ color: "var(--dash-danger)" }}>{String(error.message || error)}</p> : null}
         {loading && !rows ? <p style={muted}>Loading…</p> : null}
@@ -217,7 +384,12 @@ function ClosuresMap({ givens }) {
         <Legend max={max} />
         <UnmappedNote givens={givens} />
       </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      {/* The details box and ZIP table fill the rest of the row: side by side on wide
+          screens, stacked when there's less room. */}
+      <div style={{
+        flex: "1 1 300px", minWidth: 0, display: "grid", gap: 16, alignItems: "start",
+        gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))",
+      }}>
         <Details cell={shown} pinned={!!pinnedCell} onUnpin={() => setPinned(null)} />
         <TopZips givens={givens} />
       </div>
@@ -225,39 +397,152 @@ function ClosuresMap({ givens }) {
   );
 }
 
-function TopZips({ givens }) {
-  const { rows, loading } = useQuery({ query: "closures_by_zip", givens });
+// The same borough colors as the Overview page.
+const BOROUGH_COLORS = {
+  Bronx: "#1f4fa3",
+  Brooklyn: "#00796b",
+  Manhattan: "#6a1b9a",
+  Queens: "#c45a00",
+  "Staten Island": "#a01f5a",
+};
+
+function RepeatClosures({ givens }) {
+  const { rows, loading } = useQuery({ query: "repeat_closures", givens });
+  const count = useQuery({ query: "repeat_closures_count", givens });
+  const total = count.rows && count.rows[0] ? Number(count.rows[0].restaurants) : null;
+  const shown = rows ? rows.length : 0;
+  const th = { textAlign: "left", padding: "8px 6px", fontWeight: 600, borderBottom: "1px solid var(--dash-border)", whiteSpace: "nowrap", position: "sticky", top: 0, background: "var(--dash-panel-bg)" };
+  const td = { padding: "7px 6px", borderBottom: "1px solid var(--dash-border)" };
   return (
-    <div style={{ ...card, width: 260 }}>
-      <h2 style={{ margin: "0 0 8px", fontSize: 15 }}>ZIP Codes with the Most Closures</h2>
+    <section style={card}>
+      <h2 style={{ margin: "0 0 4px", fontSize: 15 }}>Repeat Closures</h2>
+      <p style={{ ...muted, margin: "0 0 8px" }}>
+        {total == null ? "Restaurants closed more than once." : total === 0
+          ? "No restaurant was closed more than once with these filters."
+          : `${fmt(total)} ${total === 1 ? "restaurant was" : "restaurants were"} closed more than once${
+              total > shown ? `; showing the ${shown} with the most closures` : ""}. Each closure counts once, from the day the restaurant was closed until it reopened; failed reopening inspections during a closure ("re-closed") don't count as new closures.`}
+      </p>
+      {loading && !rows ? <p style={muted}>Loading…</p> : null}
+      {shown > 0 ? (
+        <div style={{ maxHeight: 420, overflowY: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+            <thead>
+              <tr>
+                <th style={th}>Restaurant</th><th style={th}>Borough</th><th style={th}>Cuisine</th>
+                <th style={{ ...th, textAlign: "right" }}>Closures</th><th style={th}>Most recent closure</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.camis}>
+                  <td style={td}>{r.restaurant}</td>
+                  <td style={{ ...td, whiteSpace: "nowrap" }}>
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      {BOROUGH_COLORS[r.restaurant_borough] ? (
+                        <span style={{ width: 9, height: 9, borderRadius: "50%", background: BOROUGH_COLORS[r.restaurant_borough], display: "inline-block" }} />
+                      ) : null}
+                      {r.restaurant_borough}
+                    </span>
+                  </td>
+                  <td style={td}>{r.restaurant_cuisine}</td>
+                  <td style={{ ...td, textAlign: "right", fontWeight: 600 }}>{r.closures}</td>
+                  <td style={{ ...td, whiteSpace: "nowrap" }}>{r.last_closed}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function TopZips({ givens }) {
+  // Sort by number of closures, or by closure rate (ZIP codes with 200+ inspections).
+  const [byRate, setByRate] = useState(false);
+  const { rows, loading } = useQuery({ query: byRate ? "closures_by_zip_rate" : "closures_by_zip", givens });
+  const toggle = (on) => ({
+    border: "1px solid var(--dash-border)", padding: "3px 10px", fontSize: 12, cursor: "pointer",
+    background: on ? "var(--dash-accent)" : "transparent", color: on ? "var(--dash-accent-fg, #fff)" : "inherit",
+  });
+  return (
+    <div style={{ ...card, minWidth: 0 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", margin: "0 0 8px" }}>
+        <h2 style={{ margin: 0, fontSize: 15 }}>
+          {byRate ? "ZIP Codes with the Highest Closure Rate" : "ZIP Codes with the Most Closures"}
+        </h2>
+        <div role="group" aria-label="Sort ZIP codes by" style={{ display: "inline-flex" }}>
+          <button type="button" onClick={() => setByRate(false)} aria-pressed={!byRate}
+            style={{ ...toggle(!byRate), borderRadius: "6px 0 0 6px" }}>Most closures</button>
+          <button type="button" onClick={() => setByRate(true)} aria-pressed={byRate}
+            style={{ ...toggle(byRate), borderRadius: "0 6px 6px 0", borderLeft: "none" }}>Highest rate</button>
+        </div>
+      </div>
       {loading && !rows ? <p style={muted}>Loading…</p> : null}
       <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
+        <thead>
+          <tr style={{ ...muted, fontSize: 12 }}>
+            <th style={{ textAlign: "left", padding: "4px", fontWeight: 600 }}>ZIP</th>
+            <th style={{ textAlign: "left", padding: "4px", fontWeight: 600 }}>Borough</th>
+            <th style={{ textAlign: "right", padding: "4px", fontWeight: 600 }}>Closures</th>
+            <th style={{ textAlign: "right", padding: "4px", fontWeight: 600 }} title="Closures as a share of all inspections in the ZIP code">Rate</th>
+          </tr>
+        </thead>
         <tbody>
           {(rows || []).map((r) => (
             <tr key={r.zip_code + r.borough} style={{ borderTop: "1px solid var(--dash-border)" }}>
               <td style={{ padding: "6px 4px" }}>{r.zip_code}</td>
               <td style={{ padding: "6px 4px", color: "var(--dash-muted)" }}>{r.borough}</td>
               <td style={{ padding: "6px 4px", textAlign: "right", fontWeight: 600 }}>{r.closures}</td>
+              <td
+                style={{ padding: "6px 4px", textAlign: "right" }}
+                title={`${fmt(r.closures)} of ${fmt(r.inspections)} inspections`}
+              >{r.closure_rate == null ? "–" : (Number(r.closure_rate) * 100).toFixed(1) + "%"}</td>
             </tr>
           ))}
         </tbody>
       </table>
+      <p style={{ ...muted, fontSize: 12, margin: "8px 0 0" }}>
+        Rate = closures as a share of all inspections in that ZIP code.
+        {byRate ? " Only ZIP codes with 200 or more inspections, so a few inspections can't make a rate look extreme." : ""}
+      </p>
     </div>
   );
 }
 
 export default function Dashboard({ dashboard, givens }) {
+  // The closures-over-time chart follows the Inspection Date filter: with no date
+  // picked it shows the last 24 complete months; with a range picked, every month in it.
+  const inPeriod = !!(givens && givens.PERIOD);
   return (
     <div style={{ padding: "16px 24px", display: "flex", flexDirection: "column", gap: 16 }}>
       <div>
         <h1 style={{ margin: 0, fontSize: 22 }}>{dashboard.title}</h1>
         <p style={{ margin: "4px 0 0", color: "var(--dash-muted)" }}>
-          Where does the Health Department close restaurants? Each square is about 1 km across.
+          Where, when and why the Health Department closes restaurants, and which ones are closed again and again.
         </p>
       </div>
       <Controls />
       <Summary givens={givens} />
       <ClosuresMap givens={givens} />
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))", gap: 16 }}>
+        <section style={{ ...card, minWidth: 0 }}>
+          <h2 style={{ margin: "0 0 2px", fontSize: 15 }}>Closures over Time</h2>
+          <p style={{ ...muted, margin: "0 0 8px" }}>
+            {inPeriod
+              ? "Each month in the selected Inspection Date range. The current month is left out until it ends."
+              : "Last 24 complete months. Pick an Inspection Date range to see other months."}
+            {" "}Restaurants that have since gone out of business drop out of the data, so older months look lower than they really were.
+          </p>
+          <HoverChart spec={closuresOverTime} query={inPeriod ? "closures_by_month_in_period" : "closures_by_month"} givens={givens} />
+        </section>
+        <section style={{ ...card, minWidth: 0 }}>
+          <h2 style={{ margin: "0 0 4px", fontSize: 15 }}>Why Restaurants Get Closed</h2>
+          <ClosureReasonsNote givens={givens} />
+          <HoverChart spec={closureReasons} query="closure_reasons" givens={givens} />
+        </section>
+      </div>
+      <RepeatClosures givens={givens} />
     </div>
   );
 }

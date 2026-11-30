@@ -19,7 +19,7 @@ source: filtered_inspections is inspections extend {
 }
 
 #" How clean are NYC restaurants? Inspections, scores, grades and closures, by month, borough and cuisine.
-# artifact { title="NYC Restaurant Inspections" }
+# artifact { title="Inspection Overview" }
 query: overview is filtered_inspections -> {
   aggregate:
     inspection_count
@@ -30,9 +30,22 @@ query: overview is filtered_inspections -> {
     closure_rate
 }
 
-// Inspections and average score per month, for the last 24 complete months.
+// Inspections and average score per month. Two versions; overview.jsx picks one:
+//   by_month            no Inspection Date picked: the last 24 complete months
+//   by_month_in_period  a date range picked: every month in it (no 24-month cap, so a
+//                       range from 2023 shows 2023 instead of an empty chart)
+// Both leave out the current month until it is over.
 query: by_month is filtered_inspections -> {
   where: is_complete_month and is_last_24_months
+  group_by: month_start is inspection_month::string
+  aggregate:
+    inspection_count
+    avg_score
+  order_by: month_start
+}
+
+query: by_month_in_period is filtered_inspections -> {
+  where: is_complete_month
   group_by: month_start is inspection_month::string
   aggregate:
     inspection_count
@@ -48,7 +61,7 @@ query: grades is filtered_inspections -> {
   order_by: grade
 }
 
-// Average score and pest rate per borough, for the two borough charts.
+// Average score and pest rate per borough, for the borough scatter plot.
 query: by_borough is filtered_inspections -> {
   where: borough != 'Unknown'
   group_by: borough
